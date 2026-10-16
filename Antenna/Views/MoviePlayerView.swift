@@ -30,8 +30,12 @@ struct MoviePlayerView: View {
                 .padding(28).frame(maxWidth: 480)
             }
             if vod.state == .paused, !showUI {
-                Image(systemName: "play.fill").font(.system(size: 34)).frame(width: 84, height: 84)
-                    .background(.black.opacity(0.45), in: Circle()).allowsHitTesting(false)
+                Button { vod.togglePause(); poke() } label: {
+                    Image(systemName: "play.fill").font(.system(size: 34)).frame(width: 84, height: 84)
+                        .background(.black.opacity(0.45), in: Circle()).contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Play (space)")
             }
             if vod.state == .ended, let next = movie.next {
                 VStack(spacing: 8) {

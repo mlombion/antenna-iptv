@@ -1,13 +1,17 @@
 #!/bin/zsh
 # Builds the Developer ID signed Release app (same as the shared package) and installs it as the only copy.
 set -e
+setopt pipefail  # a failed build must stop here, not reinstall an old one
 ROOT=${0:A:h:h}
 cd "$ROOT"
+# The project ships with no team; then it comes from your Developer ID certificate.
+TEAM=${ANTENNA_TEAM:-$(grep -m1 -E "DEVELOPMENT_TEAM = [A-Z0-9]+;" Antenna.xcodeproj/project.pbxproj | sed -E 's/.*= ([A-Z0-9]+);/\1/')}
+[[ -n "$TEAM" ]] || TEAM=$(security find-identity -v -p codesigning | grep -m1 "Developer ID Application" | sed -E 's/.*\(([A-Z0-9]{10})\)".*/\1/')
 xcodebuild -project Antenna.xcodeproj -scheme Antenna -configuration Release \
   -derivedDataPath .build/dd-dist -clonedSourcePackagesDirPath .build/spm \
   ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" \
-  DEVELOPMENT_TEAM=${ANTENNA_TEAM:-$(grep -m1 "DEVELOPMENT_TEAM = " Antenna.xcodeproj/project.pbxproj | sed -E 's/.*= ([A-Z0-9]+);/\1/')} \
+  DEVELOPMENT_TEAM=$TEAM \
   ENABLE_HARDENED_RUNTIME=YES CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO OTHER_CODE_SIGN_FLAGS=--timestamp build \
   | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
 osascript -e 'tell application "Antenna IPTV" to quit' 2>/dev/null || true

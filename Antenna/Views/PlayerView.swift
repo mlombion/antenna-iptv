@@ -39,11 +39,16 @@ struct PlayerView: View {
             }
 
             if player.state == .paused {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 34))
-                    .frame(width: 84, height: 84)
-                    .background(.black.opacity(0.45), in: Circle())
-                    .allowsHitTesting(false)
+                // Click to carry on (Space does the same).
+                Button { player.togglePause(); poke() } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 34))
+                        .frame(width: 84, height: 84)
+                        .background(.black.opacity(0.45), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Play (space)")
             }
 
             osd.opacity(showUI ? 1 : 0)
