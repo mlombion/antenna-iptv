@@ -24,4 +24,10 @@ for app in .build/*/Build/Products/*/*.app(N) ~/Library/Developer/Xcode/DerivedD
   "$LSR" -u "$app" 2>/dev/null || true
 done
 "$LSR" -f "/Applications/Antenna IPTV.app"
+# Launchpad must show one Antenna only: drop any other copy the Mac still knows about.
+"$LSR" -dump 2>/dev/null | sed -nE 's/^path: +(.*Antenna IPTV[^/]*\.app) \(0x[0-9a-f]+\)$/\1/p' | sort -u | while read -r other; do
+  [[ "$other" == "/Applications/Antenna IPTV.app" ]] || { "$LSR" -u "$other" 2>/dev/null || true; echo "Unregistered extra copy: $other"; }
+done
+COUNT=$("$LSR" -dump 2>/dev/null | grep -cE "^path: .*Antenna IPTV[^/]*\.app " || true)
+[[ "$COUNT" -le 1 ]] || echo "Warning: $COUNT Antenna copies still registered"
 echo "Installed /Applications/Antenna IPTV.app"
