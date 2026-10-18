@@ -60,6 +60,24 @@ final class VodPlayer: NSObject {
     override init() {
         super.init()
         mp.drawable = videoView
+        AudioLevel.shared.observe { [weak self] in self?.applyVolume() }
+    }
+
+    /// Shared with live TV: see `AudioLevel` (0–2, above 1 amplifies).
+    var volume: Double {
+        get { AudioLevel.shared.volume }
+        set { AudioLevel.shared.volume = newValue }
+    }
+    var isMuted: Bool {
+        get { AudioLevel.shared.isMuted }
+        set { AudioLevel.shared.isMuted = newValue }
+    }
+
+    private func applyVolume() {
+        mp.audio?.volume = AudioLevel.shared.vlcVolume
+        #if os(iOS)
+        if usesSystemPlayer { av?.volume = Float(min(1, volume)); av?.isMuted = isMuted }
+        #endif
     }
 
     func open(_ url: URL, startAt: TimeInterval, userAgent: String? = nil, referrer: String? = nil, torrent: Bool = false) {
@@ -81,6 +99,7 @@ final class VodPlayer: NSObject {
         state = .opening
         openedAt = Date()
         mp.play()
+        applyVolume()
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -170,7 +189,10 @@ final class VodPlayer: NSObject {
         case .paused:
             if state == .playing { state = .paused }
         default:
-            if mp.isPlaying, state == .opening || state == .paused, mp.hasVideoOut || mp.time.intValue > 0 { state = .playing }
+            if mp.isPlaying, state == .opening || state == .paused, mp.hasVideoOut || mp.time.intValue > 0 {
+                if state == .opening { applyVolume() }
+                state = .playing
+            }
         }
         if state == .playing || state == .paused {
             refreshTracks()

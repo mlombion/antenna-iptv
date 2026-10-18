@@ -7,7 +7,15 @@ import Observation
 final class StremioStore {
     private static let keychainAccount = "stremio-auth-key"
 
-    private(set) var authKey: String? = Keychain.get(account: StremioStore.keychainAccount)
+    /// The saved sign-in. Test runs (-AntennaDevStremio) never read it, so they can't trigger a Keychain prompt.
+    private static func savedKey() -> String? {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "AntennaDevStremio") != nil { return nil }
+        #endif
+        return Keychain.get(account: keychainAccount)
+    }
+
+    private(set) var authKey: String? = StremioStore.savedKey()
     private(set) var email: String? = UserDefaults.standard.string(forKey: "stremioEmail")
     private(set) var addons: [StremioAddon] = []
     private(set) var library: [StremioLibraryItem] = []

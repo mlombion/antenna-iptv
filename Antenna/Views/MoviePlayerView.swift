@@ -11,6 +11,7 @@ struct MoviePlayerView: View {
     @State private var hideTask: Task<Void, Never>?
     @State private var dragFraction: Double?
     @State private var flash: String?
+    @State private var flashTask: Task<Void, Never>?
 
     private var vod: VodPlayer { model.vod }
     private var loading: Bool { movie.error == nil && (movie.step != nil || vod.state == .opening) }
@@ -68,7 +69,16 @@ struct MoviePlayerView: View {
             skip(press.key == .leftArrow ? -step : step)
             return .handled
         }
-        .onKeyPress(characters: CharacterSet(charactersIn: "fnp")) { press in
+        .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+            changeVolume(up: press.key == .upArrow)
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "-=+")) { press in
+            changeVolume(up: press.characters != "-")
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "fnpm")) { press in
+            if press.characters == "m" { AudioLevel.shared.isMuted.toggle(); showFlash(AudioLevel.shared.isMuted ? "Muted" : "Volume \(AudioLevel.shared.label)") }
             if press.characters == "f" { NSApp.keyWindow?.toggleFullScreen(nil) }
             if press.characters == "p" { model.enterMoviePiP() }
             if press.characters == "n", movie.next != nil { model.playNextEpisode() }
@@ -139,6 +149,7 @@ struct MoviePlayerView: View {
                         icon("gobackward.10", "Back 10 s (←)") { skip(-10) }
                         icon(vod.state == .paused ? "play.fill" : "pause.fill", "Play / pause (Space)", big: true) { vod.togglePause(); poke() }
                         icon("goforward.10", "Forward 10 s (→)") { skip(10) }
+                        VolumeControl { poke() }.padding(.leading, 8)
                         Spacer()
                         subtitlesMenu
                         audioMenu
@@ -216,10 +227,22 @@ struct MoviePlayerView: View {
 
     private func skip(_ seconds: TimeInterval) {
         vod.seek(by: seconds)
-        flash = seconds < 0 ? "−\(Int(-seconds)) s" : "+\(Int(seconds)) s"
+        showFlash(seconds < 0 ? "−\(Int(-seconds)) s" : "+\(Int(seconds)) s")
+    }
+
+    /// ↑ / ↓ and − / +: Antenna's own volume, up to 200%.
+    private func changeVolume(up: Bool) {
+        AudioLevel.shared.step(up)
+        showFlash("Volume \(AudioLevel.shared.label)")
+    }
+
+    private func showFlash(_ text: String) {
+        flash = text
         poke()
-        Task {
-            try? await Task.sleep(for: .milliseconds(700))
+        flashTask?.cancel()
+        flashTask = Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
             flash = nil
         }
     }

@@ -70,8 +70,15 @@ final class PlayerController: NSObject {
     private(set) var currentSubtitleTrack: Int32 = -1
     private(set) var reconnectAttempt = 0
     var surface: Surface = .main
-    var volume: Double = 0.8 { didSet { applyVolume() } }
-    var isMuted = false { didSet { applyVolume() } }
+    /// Shared with movies: see `AudioLevel` (0–2, above 1 amplifies).
+    var volume: Double {
+        get { AudioLevel.shared.volume }
+        set { AudioLevel.shared.volume = newValue }
+    }
+    var isMuted: Bool {
+        get { AudioLevel.shared.isMuted }
+        set { AudioLevel.shared.isMuted = newValue }
+    }
 
     /// The view VLC draws into. It is moved into whichever SwiftUI surface is showing video.
     @ObservationIgnored let videoView: PlatformView = {
@@ -157,6 +164,7 @@ final class PlayerController: NSObject {
         #endif
         mp.drawable = videoView
         mp.delegate = self
+        AudioLevel.shared.observe { [weak self] in self?.applyVolume() }
         #if os(macOS)
         let terminate = NSApplication.willTerminateNotification
         #else
@@ -392,9 +400,10 @@ final class PlayerController: NSObject {
     }
 
     private func applyVolume() {
-        mp.audio?.volume = Int32(isMuted ? 0 : volume * 100)
+        mp.audio?.volume = AudioLevel.shared.vlcVolume
         #if os(iOS)
-        if usesSystemPlayer { av?.volume = Float(volume); av?.isMuted = isMuted }
+        // Apple's player (picture in picture) can't go above 100%.
+        if usesSystemPlayer { av?.volume = Float(min(1, volume)); av?.isMuted = isMuted }
         #endif
     }
 

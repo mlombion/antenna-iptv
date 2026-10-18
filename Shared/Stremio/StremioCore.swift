@@ -47,6 +47,8 @@ struct StremioCatalog: Identifiable, Hashable {
     let extras: [(name: String, required: Bool)]
     var id: String { "\(addonID)/\(type)/\(catalogID)" }
     var supportsSearch: Bool { extras.contains { $0.name == "search" } }
+    /// The add-on can send more pages of this catalog.
+    var supportsPaging: Bool { extras.contains { $0.name == "skip" } }
     var needsInput: Bool { extras.contains { $0.required } }
     var searchOnly: Bool { extras.allSatisfy { !$0.required || $0.name == "search" } }
 
@@ -372,8 +374,10 @@ enum StremioAPI {
         return ((o["subtitles"] as? [JSON]) ?? []).compactMap(StremioSubtitle.init)
     }
 
-    static func catalog(_ addon: StremioAddon, _ c: StremioCatalog, search: String? = nil) async throws -> [StremioMeta] {
-        let extra = search.map { [("search", $0)] } ?? []
+    /// `skip` asks for the next page (add-ons that support it send about 100 at a time).
+    static func catalog(_ addon: StremioAddon, _ c: StremioCatalog, search: String? = nil, skip: Int = 0) async throws -> [StremioMeta] {
+        var extra = search.map { [("search", $0)] } ?? []
+        if skip > 0 { extra.append(("skip", String(skip))) }
         let o = try await fetch(addon.url("catalog", type: c.type, id: c.catalogID, extra: extra))
         return ((o["metas"] as? [JSON]) ?? []).compactMap { StremioMeta($0, fallbackType: c.type) }
     }

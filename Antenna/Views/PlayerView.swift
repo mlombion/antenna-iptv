@@ -102,13 +102,13 @@ struct PlayerView: View {
             if player.canRewind {
                 player.seek(by: sign * step)
             } else {
-                player.volume = min(1, max(0, player.volume + sign * 0.1))
+                AudioLevel.shared.step(sign > 0)
             }
             poke()
             return .handled
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "-=+")) { press in
-            player.volume = min(1, max(0, player.volume + (press.characters == "-" ? -0.1 : 0.1)))
+            AudioLevel.shared.step(press.characters != "-")
             poke()
             return .handled
         }
@@ -226,10 +226,7 @@ struct PlayerView: View {
                     .disabled(!player.isBehindLive)
                     .opacity(player.isBehindLive ? 1 : 0.35)
             }
-            iconButton(player.isMuted || player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", "Mute (M)") {
-                player.isMuted.toggle()
-            }
-            Slider(value: $player.volume, in: 0...1).frame(width: 100).tint(.white)
+            VolumeControl(width: 110) { poke() }
             Spacer()
             if player.audioTracks.count > 1 {
                 Menu {

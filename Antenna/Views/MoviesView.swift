@@ -5,19 +5,42 @@ struct MoviesView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var selected: StremioMeta?
+    /// A row opened full screen ("see all").
+    @State private var grid: MovieGrid?
 
     var body: some View {
         let s = model.stremio
         Group {
             if !s.signedIn {
                 MacStremioSignIn()
-            } else if let selected {
-                MacTitleView(preview: selected) { self.selected = nil }
-                    .id(selected.id)
             } else {
-                board
+                // The board and an open grid stay underneath a title's page, so going back lands where you were.
+                ZStack {
+                    board.screen(visible: grid == nil && selected == nil)
+                    if let grid {
+                        MacMovieGridView(grid: grid, active: selected == nil, open: { selected = $0 }, back: { self.grid = nil })
+                            .id(grid.id)
+                            .screen(visible: selected == nil)
+                    }
+                    if let selected {
+                        MacTitleView(preview: selected) { self.selected = nil }
+                            .id(selected.id)
+                    }
+                }
             }
         }
+        #if DEBUG
+        // Screen tour (DevTour "movies"): opens a grid without clicking.
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("AntennaDevGrid"))) { n in
+            selected = nil
+            switch n.object as? String {
+            case "library": grid = .library
+            case "cw": grid = .continueWatching
+            case "first": grid = s.boardCatalogs.first.map { .catalog(addonURL: $0.addon.transportURL, catalog: $0.catalog) }
+            default: grid = nil
+            }
+        }
+        #endif
         .task(id: s.signedIn) {
             s.hideAdult = model.settings.hideAdult
             if s.signedIn { await s.refresh() }
@@ -62,19 +85,20 @@ struct MoviesView: View {
     @ViewBuilder private var shelves: some View {
         let s = model.stremio
         if !s.continueWatching.isEmpty {
-            MovieShelf(title: "Continue watching", source: nil) {
+            MovieShelf(title: "Continue watching", source: nil, onSeeAll: { grid = .continueWatching }) {
                 ForEach(s.continueWatching) { item in
                     MoviePoster(meta: item.meta, subtitle: item.episodeLabel ?? item.minutesLeft.map { "\($0) min left" }, progress: item.progress) { selected = item.meta }
                 }
             }
         }
         if !s.libraryItems.isEmpty {
-            MovieShelf(title: "Your library", source: nil) {
+            MovieShelf(title: "Your library", source: nil, onSeeAll: { grid = .library }) {
                 ForEach(s.libraryItems.prefix(80)) { item in MoviePoster(meta: item.meta, subtitle: nil, progress: nil) { selected = item.meta } }
             }
         }
         ForEach(s.boardCatalogs, id: \.catalog.id) { e in
-            MacCatalogShelf(addon: e.addon, catalog: e.catalog) { selected = $0 }
+            MacCatalogShelf(addon: e.addon, catalog: e.catalog, open: { selected = $0 },
+                            seeAll: { grid = .catalog(addonURL: e.addon.transportURL, catalog: e.catalog) })
         }
         if s.isRefreshing && s.addons.isEmpty {
             HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Loading your Stremio library and add-ons…").foregroundStyle(Theme.muted) }
@@ -88,7 +112,8 @@ struct MoviesView: View {
         ForEach(entries, id: \.1.id) { addon, catalog, state in
             switch state {
             case .loaded(let metas):
-                MovieShelf(title: "\(catalog.name) · \(typeLabel(catalog.type))", source: addon.name) {
+                MovieShelf(title: "\(catalog.name) · \(typeLabel(catalog.type))", source: addon.name,
+                           onSeeAll: { grid = .search(addonURL: addon.transportURL, catalog: catalog, query: query) }) {
                     ForEach(metas) { m in MoviePoster(meta: m, subtitle: m.releaseInfo, progress: nil) { selected = m } }
                 }
             case .loading:
@@ -110,13 +135,37 @@ func typeLabel(_ type: String) -> String {
 struct MovieShelf<Content: View>: View {
     let title: String
     let source: String?
+    /// Opens the whole row full screen; the title becomes clickable.
+    var onSeeAll: (() -> Void)? = nil
     @ViewBuilder let content: Content
+    @State private var hover = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(.system(size: 17, weight: .bold))
+                if let onSeeAll {
+                    Button(action: onSeeAll) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(title).font(.system(size: 17, weight: .bold))
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(hover ? Theme.accent : Theme.faint)
+                                .offset(x: hover ? 2 : 0)
+                        }
+                        .foregroundStyle(hover ? Theme.accent : Theme.fg)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+                    .help("See all")
+                } else {
+                    Text(title).font(.system(size: 17, weight: .bold))
+                }
                 if let source { Text(source).font(.system(size: 11.5)).foregroundStyle(Theme.faint) }
+                Spacer()
+                if let onSeeAll {
+                    Button("See all", action: onSeeAll).buttonStyle(.plain)
+                        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(hover ? Theme.accent : Theme.muted)
+                }
             }
             .padding(.horizontal, 28)
             ScrollView(.horizontal) {
@@ -132,12 +181,13 @@ private struct MacCatalogShelf: View {
     let addon: StremioAddon
     let catalog: StremioCatalog
     let open: (StremioMeta) -> Void
+    let seeAll: () -> Void
 
     var body: some View {
         Group {
             switch model.stremio.rows[catalog.id] {
             case .loaded(let metas):
-                MovieShelf(title: "\(catalog.name) · \(typeLabel(catalog.type))", source: addon.name) {
+                MovieShelf(title: "\(catalog.name) · \(typeLabel(catalog.type))", source: addon.name, onSeeAll: seeAll) {
                     ForEach(metas) { m in MoviePoster(meta: m, subtitle: m.releaseInfo, progress: nil) { open(m) } }
                 }
             case .failed:
@@ -187,6 +237,217 @@ struct MoviePoster: View {
         }
         .buttonStyle(.plain)
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+    }
+}
+
+// MARK: - A whole row, full screen
+
+/// What a "see all" grid shows.
+enum MovieGrid: Identifiable, Equatable {
+    case continueWatching
+    case library
+    case catalog(addonURL: String, catalog: StremioCatalog)
+    case search(addonURL: String, catalog: StremioCatalog, query: String)
+
+    var id: String {
+        switch self {
+        case .continueWatching: "cw"
+        case .library: "library"
+        case .catalog(let a, let c): "c:\(a)/\(c.id)"
+        case .search(let a, let c, let q): "s:\(a)/\(c.id)/\(q)"
+        }
+    }
+}
+
+/// Every title in a row as a grid that fills the window. Catalogs keep loading pages as you scroll down
+/// (for add-ons that have more than one page). Esc or the back button returns to Movies & Series.
+private struct MacMovieGridView: View {
+    struct Entry: Identifiable {
+        let meta: StremioMeta
+        let subtitle: String?
+        let progress: Double?
+        var id: String { meta.id }
+    }
+
+    @Environment(AppModel.self) private var model
+    let grid: MovieGrid
+    /// False while a title's page covers the grid.
+    let active: Bool
+    let open: (StremioMeta) -> Void
+    let back: () -> Void
+
+    @State private var pages: [StremioMeta] = []
+    @State private var loadingMore = false
+    @State private var exhausted = false
+    @State private var failed = false
+    @State private var filter = ""
+    @State private var type: String?
+    @FocusState private var focused: Bool
+
+    private var addon: StremioAddon? {
+        switch grid {
+        case .catalog(let url, _), .search(let url, _, _): model.stremio.addons.first { $0.transportURL == url }
+        default: nil
+        }
+    }
+
+    private var title: String {
+        switch grid {
+        case .continueWatching: "Continue watching"
+        case .library: "Your library"
+        case .catalog(_, let c): "\(c.name) · \(typeLabel(c.type))"
+        case .search(_, let c, let q): "“\(q)” in \(c.name) · \(typeLabel(c.type))"
+        }
+    }
+
+    private var allEntries: [Entry] {
+        let s = model.stremio
+        switch grid {
+        case .continueWatching:
+            return s.continueWatching.map { Entry(meta: $0.meta, subtitle: $0.episodeLabel ?? $0.minutesLeft.map { "\($0) min left" }, progress: $0.progress) }
+        case .library:
+            return s.libraryItems.map { Entry(meta: $0.meta, subtitle: nil, progress: nil) }
+        case .catalog, .search:
+            return pages.map { Entry(meta: $0, subtitle: $0.releaseInfo, progress: nil) }
+        }
+    }
+
+    /// Movies / Series filter, when the row mixes both (your library usually does).
+    private var types: [String] { Array(Set(allEntries.map(\.meta.type))).filter { !$0.isEmpty }.sorted() }
+
+    private var entries: [Entry] {
+        let q = filter.trimmingCharacters(in: .whitespaces)
+        return allEntries.filter { e in
+            (type == nil || e.meta.type == type) && (q.isEmpty || e.meta.name.localizedCaseInsensitiveContains(q))
+        }
+    }
+
+    var body: some View {
+        let shown = entries
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                header(count: shown.count)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 150), spacing: 18, alignment: .top)], alignment: .leading, spacing: 24) {
+                    ForEach(shown) { e in
+                        MoviePoster(meta: e.meta, subtitle: e.subtitle, progress: e.progress) { open(e.meta) }
+                            .onAppear { if e.id == shown.last?.id { loadMore() } }
+                    }
+                }
+                .padding(.horizontal, 28)
+                footer(empty: shown.isEmpty)
+            }
+            .padding(.top, 40).padding(.bottom, 40)
+        }
+        .flatScrollEdges()
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(.escape) { back(); return .handled }
+        .onAppear { focused = true; start() }
+        .onChange(of: active) { _, a in if a { focused = true } }
+    }
+
+    private func header(count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 14) {
+                Button(action: back) {
+                    Image(systemName: "chevron.left").font(.system(size: 15, weight: .bold)).frame(width: 36, height: 36)
+                        .background(Theme.surface2, in: Circle())
+                        .overlay(Circle().strokeBorder(Theme.line))
+                }
+                .buttonStyle(.plain).help("Back to Movies & Series (Esc)")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: 26, weight: .heavy)).tracking(-0.5).lineLimit(1)
+                    Text([addon?.name, "\(count) title\(count == 1 ? "" : "s")" + (exhausted || addon == nil ? "" : "+")].compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 12)).foregroundStyle(Theme.faint)
+                }
+                Spacer()
+                HStack(spacing: 8) {
+                    Image(systemName: "line.3.horizontal.decrease").foregroundStyle(Theme.muted)
+                    TextField("Filter by name", text: $filter).textFieldStyle(.plain).frame(width: 180)
+                    if !filter.isEmpty { Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.faint) }.buttonStyle(.plain) }
+                }
+                .padding(.horizontal, 12).frame(height: 34)
+                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
+            }
+            if types.count > 1 {
+                HStack(spacing: 8) {
+                    pill("All", on: type == nil) { type = nil }
+                    ForEach(types, id: \.self) { t in pill(typeLabel(t), on: type == t) { type = t } }
+                }
+            }
+        }
+        .padding(.horizontal, 28)
+    }
+
+    private func pill(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).font(.system(size: 12.5, weight: .semibold))
+                .padding(.horizontal, 14).frame(height: 30)
+                .background(on ? Theme.accent : Theme.surface2, in: Capsule())
+                .foregroundStyle(on ? Theme.accentInk : Theme.fg)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func footer(empty: Bool) -> some View {
+        if loadingMore {
+            HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Loading more…").foregroundStyle(Theme.muted) }
+                .frame(maxWidth: .infinity)
+        } else if empty {
+            Text(failed ? "This add-on didn't answer. Try again later." : filter.isEmpty ? "Nothing here yet." : "Nothing matches “\(filter)”.")
+                .foregroundStyle(Theme.muted).padding(.horizontal, 28)
+        }
+    }
+
+    // MARK: Pages
+
+    private func start() {
+        switch grid {
+        case .catalog(_, let c):
+            // Start from what the row already loaded.
+            if case .loaded(let metas)? = model.stremio.rows[c.id] { pages = metas } else { loadMore() }
+            if !c.supportsPaging { exhausted = !pages.isEmpty }
+        case .search(_, let c, _):
+            if case .loaded(let metas)? = model.stremio.searchResults[c.id] { pages = metas }
+            exhausted = !c.supportsPaging
+            if pages.isEmpty { loadMore() }
+        default:
+            exhausted = true
+        }
+    }
+
+    private func loadMore() {
+        guard !loadingMore, !exhausted, let addon else { return }
+        let catalog: StremioCatalog, query: String?
+        switch grid {
+        case .catalog(_, let c): catalog = c; query = nil
+        case .search(_, let c, let q): catalog = c; query = q
+        default: return
+        }
+        loadingMore = true
+        Task {
+            defer { loadingMore = false }
+            do {
+                let page = try await StremioAPI.catalog(addon, catalog, search: query, skip: pages.count)
+                let known = Set(pages.map(\.id))
+                let new = page.filter { !known.contains($0.id) }
+                pages += new
+                // No new titles means the add-on has no more pages (some just repeat the last one).
+                if new.isEmpty || !catalog.supportsPaging { exhausted = true }
+            } catch {
+                failed = pages.isEmpty
+                exhausted = true
+            }
+        }
+    }
+}
+
+private extension View {
+    /// Keeps a screen alive but out of sight and out of the way while another one covers it.
+    func screen(visible: Bool) -> some View {
+        opacity(visible ? 1 : 0).allowsHitTesting(visible).disabled(!visible).accessibilityHidden(!visible)
     }
 }
 

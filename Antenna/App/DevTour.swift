@@ -77,6 +77,25 @@ enum DevTour {
                 FileManager.default.createFile(atPath: "\(dir)/done", contents: nil)
                 return
             }
+            if UserDefaults.standard.string(forKey: "AntennaDevTourMode") == "movies" {
+                func grid(_ which: String) { NotificationCenter.default.post(name: Notification.Name("AntennaDevGrid"), object: which) }
+                model.go(.movies)
+                await shot("m1-board", after: 14)
+                grid("library");  await shot("m2-library", after: 3)
+                grid("cw");       await shot("m3-continue", after: 2)
+                grid("first");    await shot("m4-catalog", after: 5)
+                grid("none")
+                AudioLevel.shared.volume = 1.5
+                if let ch = model.channels.first {
+                    model.play(ch)
+                    await shot("m5-live-volume", after: 2.5)
+                    note("m5-live-volume", "volume \(AudioLevel.shared.label) vlc=\(AudioLevel.shared.vlcVolume)")
+                    model.stopPlaying()
+                }
+                AudioLevel.shared.volume = 1
+                FileManager.default.createFile(atPath: "\(dir)/done", contents: nil)
+                return
+            }
             await shot("1-live", after: 3)
             model.moveSelection(3)
             await shot("2-live-moved", after: 1.5)
