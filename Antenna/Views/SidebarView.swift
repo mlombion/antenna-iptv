@@ -34,25 +34,39 @@ struct SidebarView: View {
         .overlay(alignment: .trailing) { Rectangle().fill(Theme.line).frame(width: 1) }
     }
 
+    /// The source on screen; click to switch to another saved source or add one.
     private var accountFooter: some View {
-        Button { model.go(.settings) } label: {
+        Menu {
+            ForEach(model.sources) { src in
+                Button { model.switchSource(to: src) } label: {
+                    if src.id == model.source?.id { Label(src.name, systemImage: "checkmark") } else { Text(src.name) }
+                }
+            }
+            Divider()
+            Button("Add a source…") { model.beginAddSource() }
+            Button("Manage sources…") { model.go(.settings) }
+        } label: {
             HStack(spacing: 10) {
-                Avatar(name: model.account?.name ?? "IPTV", size: 30)
+                Avatar(name: model.source?.name ?? "IPTV", size: 30)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(model.account?.name ?? "IPTV").font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Text(model.source?.name ?? "IPTV").font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
                     HStack(spacing: 5) {
                         Circle().fill(model.isRefreshing ? Theme.accent : Theme.ok).frame(width: 7, height: 7)
                         Text(statusLine).font(.system(size: 11)).foregroundStyle(Theme.faint).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint)
             }
             .padding(10)
             .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
+        .menuStyle(.button)
         .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help("Switch source")
     }
 
     /// Shown while the video floats, so it's always one click to bring it back or stop it.
@@ -157,6 +171,7 @@ struct SidebarView: View {
 
     private var statusLine: String {
         if model.isRefreshing { return "Refreshing…" }
+        if model.source?.isPlaylist == true { return "\(model.channels.count.formatted()) channels" }
         if let exp = model.accountInfo?.expiry {
             return "Until \(exp.formatted(.dateTime.day().month(.abbreviated).year()))"
         }

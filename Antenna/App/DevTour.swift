@@ -77,6 +77,30 @@ enum DevTour {
                 FileManager.default.createFile(atPath: "\(dir)/done", contents: nil)
                 return
             }
+            if UserDefaults.standard.string(forKey: "AntennaDevTourMode") == "sources" {
+                // Started with -AntennaDevPlaylist: the playlist is showing, the test subscription is the other source.
+                note("s0-sources", model.sources.map { "\($0.kind.rawValue) \($0.name) \($0.server)" }.joined(separator: "\n")
+                     + "\nactive=\(model.source?.name ?? "-") channels=\(model.channels.count) categories=\(model.categories.count)"
+                     + "\nfirst=\(model.channels.prefix(3).map { "\($0.displayName) [\($0.categoryID)] \($0.directURL?.absoluteString ?? "-") ua=\($0.userAgent ?? "-")" })")
+                await shot("s1-playlist-live", after: 2)
+                if let news = model.categories.first(where: { $0.name == "News" }) { model.selectCategory(news.id) }
+                await shot("s2-news", after: 2)
+                if let ch = model.visibleChannels.first(where: { $0.displayName.hasPrefix("France 24 English") }) {
+                    model.play(ch)
+                    await shot("s3-playing", after: 10)
+                    note("s3-playing", "\(ch.displayName) \(ch.directURL?.absoluteString ?? "") → \(model.player.state) \(model.player.videoSize)")
+                    model.stopPlaying()
+                }
+                model.go(.settings); await shot("s4-settings", after: 1.5)
+                if let other = model.sources.first(where: { $0.id != model.source?.id }) {
+                    model.switchSource(to: other)
+                    try? await Task.sleep(for: .seconds(4))
+                    note("s5-switched", "active=\(model.source?.name ?? "-") channels=\(model.channels.count) phase=\(model.phase)")
+                    model.go(.live); await shot("s5-switched", after: 1.5)
+                }
+                FileManager.default.createFile(atPath: "\(dir)/done", contents: nil)
+                return
+            }
             if UserDefaults.standard.string(forKey: "AntennaDevTourMode") == "movies" {
                 func grid(_ which: String) { NotificationCenter.default.post(name: Notification.Name("AntennaDevGrid"), object: which) }
                 model.go(.movies)
@@ -121,9 +145,9 @@ enum DevTour {
                 note("9-player-error", "\(model.player.state)")
             }
             model.stopPlaying()
-            model.beginSwitchAccount()
+            model.beginAddSource()
             await shot("10-login", after: 1.5)
-            model.cancelSwitchAccount()
+            model.cancelAddSource()
             FileManager.default.createFile(atPath: "\(dir)/done", contents: nil)
         }
     }

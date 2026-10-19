@@ -6,9 +6,15 @@ struct PhoneLoginView: View {
     @State private var server = ""
     @State private var username = ""
     @State private var password = ""
+    @State private var kind: IPTVSource.Kind = .xtream
+    @State private var playlistName = ""
+    @State private var link = ""
     @FocusState private var field: Field?
 
-    private enum Field { case name, server, username, password }
+    private enum Field { case name, server, username, password, playlistName, link }
+
+    /// iptv-org's public playlist of free, legally shared channels.
+    private static let freeChannels = "https://iptv-org.github.io/iptv/index.m3u"
 
     var body: some View {
         let busy = model.phase == .connecting
@@ -20,23 +26,40 @@ struct PhoneLoginView: View {
                         .foregroundStyle(Theme.accent)
                     (Text("Antenna ") + Text("IPTV").foregroundStyle(Theme.accent))
                         .font(.system(size: 30, weight: .bold))
-                    Text(model.account == nil ? "Enter the Xtream Codes details your provider sent you." : "Switch to another subscription.")
+                    Text(model.source == nil ? "Add your channels: an IPTV subscription or a playlist link." : "Add another source. Switch between them in Settings.")
                         .foregroundStyle(Theme.muted)
                 }
                 .padding(.top, 40)
                 .padding(.bottom, 8)
 
-                input("Name", text: $name, field: .name, hint: "Only shown in the app.")
-                input("Server URL", text: $server, field: .server, prompt: "http://provider.example:8080", keyboard: .URL)
-                input("Username", text: $username, field: .username)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Password").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
-                    SecureField("", text: $password)
-                        .textContentType(.password)
-                        .focused($field, equals: .password)
-                        .submitLabel(.go)
-                        .onSubmit(connect)
-                        .modifier(PhoneFieldChrome(focused: field == .password))
+                Picker("", selection: $kind) {
+                    Text("Subscription").tag(IPTVSource.Kind.xtream)
+                    Text("Playlist link").tag(IPTVSource.Kind.playlist)
+                }
+                .pickerStyle(.segmented)
+                .disabled(busy)
+
+                if kind == .xtream {
+                    input("Name", text: $name, field: .name, hint: "Only shown in the app.")
+                    input("Server URL", text: $server, field: .server, prompt: "http://provider.example:8080", keyboard: .URL)
+                    input("Username", text: $username, field: .username)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Password").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
+                        SecureField("", text: $password)
+                            .textContentType(.password)
+                            .focused($field, equals: .password)
+                            .submitLabel(.go)
+                            .onSubmit(connect)
+                            .modifier(PhoneFieldChrome(focused: field == .password))
+                    }
+                } else {
+                    input("Name", text: $playlistName, field: .playlistName, prompt: "Free TV", hint: "Only shown in the app.")
+                    input("Playlist link (M3U)", text: $link, field: .link, prompt: "https://example.com/playlist.m3u", keyboard: .URL)
+                    Button {
+                        link = Self.freeChannels
+                        if playlistName.isEmpty { playlistName = "Free TV (iptv-org)" }
+                    } label: { Label("Free channels from iptv-org", systemImage: "sparkles").font(.system(size: 14, weight: .medium)) }
+                    .disabled(busy)
                 }
 
                 if let error = model.loginError, !busy {
@@ -56,12 +79,14 @@ struct PhoneLoginView: View {
 
                 if busy { StepList(steps: model.steps) }
 
-                Label("Your password is saved in this phone's Keychain.", systemImage: "lock.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.faint)
+                if kind == .xtream {
+                    Label("Your password is saved in this phone's Keychain.", systemImage: "lock.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.faint)
+                }
 
-                if model.account != nil && !busy {
-                    Button("Cancel") { model.cancelSwitchAccount() }
+                if model.source != nil && !busy {
+                    Button("Cancel") { model.cancelAddSource() }
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -80,10 +105,11 @@ struct PhoneLoginView: View {
             .ignoresSafeArea()
         )
         .onAppear {
-            if let acc = model.account {
-                name = acc.name
-                server = acc.server
-                username = acc.username
+            // A subscription whose password went missing: fill in what's known.
+            if let src = model.source, src.kind == .xtream, model.loginError != nil {
+                name = src.name
+                server = src.server
+                username = src.username
             }
         }
     }
@@ -110,13 +136,19 @@ struct PhoneLoginView: View {
         case .server: field = .username
         case .username: field = .password
         case .password: connect()
+        case .playlistName: field = .link
+        case .link: connect()
         }
     }
 
     private func connect() {
         guard model.phase != .connecting else { return }
         field = nil
-        Task { await model.login(name: name, server: server, username: username, password: password) }
+        if kind == .playlist {
+            Task { await model.addPlaylist(name: playlistName, link: link) }
+        } else {
+            Task { await model.login(name: name, server: server, username: username, password: password) }
+        }
     }
 }
 

@@ -37,8 +37,14 @@ final class AppModel {
     private(set) var steps: [Step] = []
     var loginError: String?
 
-    private(set) var account: SavedAccount?
+    /// Every saved source (subscriptions and playlist links), and the one whose channels are showing.
+    private(set) var sources: [IPTVSource] = []
+    private(set) var source: IPTVSource?
+    /// The subscription's client; nil while a playlist is showing.
     @ObservationIgnored private(set) var client: XtreamClient?
+    @ObservationIgnored private var playlist: M3UPlaylist?
+    /// Test runs only (`persist` off): subscription passwords, kept in memory instead of the Keychain.
+    @ObservationIgnored private var testPasswords: [String: String] = [:]
     private(set) var accountInfo: XtreamAccountInfo?
     private(set) var lastRefresh: Date?
     private(set) var isRefreshing = false
@@ -123,32 +129,13 @@ final class AppModel {
         if await startFromDevArguments() { return }
         #endif
 
-        guard let acc = SavedAccount.load(), let password = Keychain.get(account: acc.keychainKey),
-              let server = URL(string: acc.server) else {
+        let saved = SourceStore.load()
+        sources = saved.sources
+        guard let active = sources.first(where: { $0.id == saved.activeID }) ?? sources.first else {
             phase = .signedOut
             return
         }
-        account = acc
-        client = XtreamClient(server: server, username: acc.username, password: password)
-
-        if let cached = LineupCache.load() {
-            apply(cached)
-            phase = .ready
-            applyStartSection()
-            Task { await refresh(silent: true) }
-        } else {
-            phase = .connecting
-            do {
-                let lineup = try await load(using: client!, showSteps: true)
-                apply(lineup)
-                LineupCache.save(lineup)
-                phase = .ready
-                applyStartSection()
-            } catch {
-                loginError = message(for: error)
-                phase = .signedOut
-            }
-        }
+        if await activate(active) { applyStartSection() } else { phase = .signedOut }
     }
 
     private func applyStartSection() {
@@ -161,8 +148,79 @@ final class AppModel {
         }
     }
 
-    // MARK: - Account
+    // MARK: - Sources
 
+    /// Shows a saved source: its saved channel list straight away (refreshed in the background), or a fresh
+    /// download the first time. Returns false if it couldn't be opened.
+    @discardableResult
+    private func activate(_ src: IPTVSource) async -> Bool {
+        switch src.kind {
+        case .xtream:
+            // Test runs keep passwords in memory and never touch the Keychain.
+            let saved = persist ? Keychain.get(account: src.keychainKey) : testPasswords[src.keychainKey]
+            guard let password = saved, let server = URL(string: src.server) else {
+                loginError = "The password for \(src.name) is missing. Add it again."
+                return false
+            }
+            client = XtreamClient(server: server, username: src.username, password: password)
+            playlist = nil
+        case .playlist:
+            guard let url = URL(string: src.server) else { return false }
+            playlist = M3UPlaylist(url: url)
+            client = nil
+        }
+        show(src)
+        if persist, let cached = LineupCache.load(src) {
+            apply(cached)
+            phase = .ready
+            Task { await refresh(silent: true) }
+            return true
+        }
+        phase = .connecting
+        do {
+            let lineup = try await loadCurrent(showSteps: true)
+            apply(lineup)
+            if persist { LineupCache.save(lineup, for: src) }
+            phase = .ready
+            return true
+        } catch {
+            loginError = message(for: error)
+            return false
+        }
+    }
+
+    /// Makes `src` the source on screen: its favorites and recents, a clean guide, the first category.
+    private func show(_ src: IPTVSource) {
+        source = src
+        if persist { SourceStore.save(sources, activeID: src.id) }
+        favorites = persist ? Set(UserDefaults.standard.array(forKey: "favorites" + src.storageSuffix) as? [Int] ?? []) : []
+        recents = persist ? UserDefaults.standard.array(forKey: "recents" + src.storageSuffix) as? [Int] ?? [] : []
+        epg = [:]; epgFetchedAt = [:]
+        guideIndex = [:]; guideBuiltAt = nil; titleTokens = [:]
+        selectedCategoryID = LiveCategory.allID
+        selectedChannelID = nil
+        filter = ""
+        zapList = []
+    }
+
+    /// Switches to another saved source. If it can't be opened, the previous one comes back.
+    func switchSource(to src: IPTVSource) {
+        guard src.id != source?.id else { return }
+        let previous = source
+        stopPlaying()
+        loginError = nil
+        Task {
+            if await activate(src) {
+                section = .live
+                showToast("\(src.name) · \(channels.count.formatted()) channels")
+            } else {
+                showToast("Couldn't open \(src.name). \(loginError ?? "")")
+                if let previous { await activate(previous) } else { phase = .signedOut }
+            }
+        }
+    }
+
+    /// Adds (or updates) an IPTV subscription and shows it.
     func login(name: String, server: String, username: String, password: String) async {
         loginError = nil
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -175,72 +233,141 @@ final class AppModel {
         phase = .connecting
         do {
             let lineup = try await load(using: newClient, showSteps: true)
-            let acc = SavedAccount(name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "My IPTV" : name,
-                                   server: base.absoluteString, username: user)
-            if persist {
-                if let old = account, old.keychainKey != acc.keychainKey { Keychain.delete(account: old.keychainKey) }
-                try? Keychain.set(pass, account: acc.keychainKey)
-                acc.save()
-                LineupCache.save(lineup)
-            }
-            if account?.keychainKey != acc.keychainKey { epg = [:]; epgFetchedAt = [:] }
-            account = acc
+            let existing = sources.first { $0.kind == .xtream && $0.server == base.absoluteString && $0.username == user }
+            let src = IPTVSource(id: existing?.id ?? newSourceID(), kind: .xtream,
+                                 name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "My IPTV" : name,
+                                 server: base.absoluteString, username: user)
+            if persist { try? Keychain.set(pass, account: src.keychainKey) } else { testPasswords[src.keychainKey] = pass }
+            stopPlaying()
             client = newClient
-            apply(lineup)
-            isLoggingIn = false
-            phase = .ready
-            section = .live
-            showToast("Connected · \(channels.count.formatted()) channels")
+            playlist = nil
+            finishAdding(src, lineup)
         } catch {
             isLoggingIn = false
             loginError = message(for: error)
-            phase = account == nil ? .signedOut : .ready
+            phase = source == nil ? .signedOut : .ready
         }
     }
 
-    /// Opens the login screen while keeping the current account until a new one connects.
-    func beginSwitchAccount() {
+    /// Adds (or updates) a playlist link (M3U), like iptv-org's free channels, and shows it.
+    func addPlaylist(name: String, link: String) async {
+        loginError = nil
+        guard let url = M3UPlaylist.normalize(link) else { loginError = M3UPlaylist.PlaylistError.badURL.errorDescription; return }
+        let list = M3UPlaylist(url: url)
+        isLoggingIn = true
+        phase = .connecting
+        steps = ["Downloading the playlist", "Reading the channels"].enumerated().map { Step(id: $0.offset, title: $0.element, state: .waiting) }
+        mark(0)
+        do {
+            let lineup = try await list.load()
+            steps[1].title = "Found \(lineup.channels.count.formatted()) channels"
+            mark(2)
+            let existing = sources.first { $0.kind == .playlist && $0.server == url.absoluteString }
+            let trimmed = name.trimmingCharacters(in: .whitespaces)
+            let src = IPTVSource(id: existing?.id ?? newSourceID(), kind: .playlist,
+                                 name: trimmed.isEmpty ? (url.host() ?? "Playlist") : trimmed,
+                                 server: url.absoluteString, username: "")
+            stopPlaying()
+            playlist = list
+            client = nil
+            finishAdding(src, lineup)
+        } catch {
+            isLoggingIn = false
+            loginError = message(for: error)
+            phase = source == nil ? .signedOut : .ready
+        }
+    }
+
+    private func newSourceID() -> String { sources.isEmpty ? IPTVSource.originalID : UUID().uuidString }
+
+    private func finishAdding(_ src: IPTVSource, _ lineup: Lineup) {
+        if let i = sources.firstIndex(where: { $0.id == src.id }) { sources[i] = src } else { sources.append(src) }
+        if persist { LineupCache.save(lineup, for: src) }
+        show(src)
+        apply(lineup)
+        isLoggingIn = false
+        phase = .ready
+        section = .live
+        showToast("\(src.name) · \(channels.count.formatted()) channels")
+    }
+
+    /// Opens the add-a-source screen; the current source stays until a new one connects.
+    func beginAddSource() {
         stopPlaying()
         loginError = nil
         phase = .signedOut
     }
 
-    func cancelSwitchAccount() {
-        guard account != nil, !channels.isEmpty else { return }
+    func cancelAddSource() {
+        guard source != nil, !channels.isEmpty else { return }
+        loginError = nil
         phase = .ready
     }
 
+    /// Forgets a source (its password, favorites and saved channels). Removing the one on screen shows the next.
+    func removeSource(_ src: IPTVSource) {
+        let wasActive = src.id == source?.id
+        if wasActive { stopPlaying() }
+        sources.removeAll { $0.id == src.id }
+        if persist {
+            if src.kind == .xtream, !sources.contains(where: { $0.keychainKey == src.keychainKey }) { Keychain.delete(account: src.keychainKey) }
+            LineupCache.clear(src)
+            try? FileManager.default.removeItem(at: Self.guideCacheURL(for: src))
+            UserDefaults.standard.removeObject(forKey: "favorites" + src.storageSuffix)
+            UserDefaults.standard.removeObject(forKey: "recents" + src.storageSuffix)
+            SourceStore.save(sources, activeID: wasActive ? sources.first?.id : source?.id)
+        }
+        guard wasActive else { showToast("Removed \(src.name)"); return }
+        if let next = sources.first {
+            Task { if await !activate(next) { phase = .signedOut } }
+        } else {
+            source = nil
+            client = nil
+            playlist = nil
+            accountInfo = nil
+            allCategories = []
+            channels = []
+            reindex()
+            epg = [:]
+            epgFetchedAt = [:]
+            selectedChannelID = nil
+            phase = .signedOut
+        }
+    }
+
+    /// Removes the source on screen.
     func signOut() {
-        stopPlaying()
-        if let acc = account { Keychain.delete(account: acc.keychainKey) }
-        SavedAccount.clear()
-        LineupCache.clear()
-        account = nil
-        client = nil
-        accountInfo = nil
-        allCategories = []
-        channels = []
-        reindex()
-        epg = [:]
-        epgFetchedAt = [:]
-        selectedChannelID = nil
-        phase = .signedOut
+        if let source { removeSource(source) }
     }
 
     func refresh(silent: Bool) async {
-        guard let client, !isRefreshing else { return }
+        guard let src = source, !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
         do {
-            let lineup = try await load(using: client, showSteps: false)
+            let lineup = try await loadCurrent(showSteps: false)
+            guard source?.id == src.id else { return }
             apply(lineup)
-            if persist { LineupCache.save(lineup) }
+            if persist { LineupCache.save(lineup, for: src) }
             if !silent { showToast("Channels refreshed · \(channels.count.formatted()) channels") }
         } catch is CancellationError {
         } catch {
             let important = (error as? XtreamError).map { if case .inactive = $0 { true } else { $0 == .badCredentials } } ?? false
             if !silent || important { showToast("Couldn't refresh channels. \(message(for: error))") }
         }
+    }
+
+    /// The channel list of the source on screen, from the subscription or the playlist.
+    private func loadCurrent(showSteps: Bool) async throws -> Lineup {
+        if let client { return try await load(using: client, showSteps: showSteps) }
+        guard let playlist else { throw CancellationError() }
+        if showSteps {
+            steps = ["Downloading the playlist", "Reading the channels"].enumerated().map { Step(id: $0.offset, title: $0.element, state: .waiting) }
+            mark(0)
+        }
+        let lineup = try await playlist.load()
+        if showSteps { steps[1].title = "Found \(lineup.channels.count.formatted()) channels"; mark(2) }
+        return lineup
     }
 
     private func load(using client: XtreamClient, showSteps: Bool) async throws -> Lineup {
@@ -422,16 +549,15 @@ final class AppModel {
         return t
     }
 
-    private static var guideCacheURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appending(path: "Antenna/guide-index.json")
+    private static func guideCacheURL(for src: IPTVSource) -> URL {
+        LineupCache.directory.appending(path: "guide-index\(src.storageSuffix).json")
     }
 
     /// Loads the full guide: the saved copy if it's recent, otherwise a fresh download in the background.
     func loadGuideIndex(force: Bool = false) async {
-        guard let client, !isLoadingGuide else { return }
+        guard let client, let src = source, !isLoadingGuide else { return }
         if !force, guideBuiltAt.map({ Date().timeIntervalSince($0) < 3 * 3600 }) == true { return }
-        if !force, persist, guideIndex.isEmpty, let data = try? Data(contentsOf: Self.guideCacheURL),
+        if !force, persist, guideIndex.isEmpty, let data = try? Data(contentsOf: Self.guideCacheURL(for: src)),
            let cached = try? JSONDecoder().decode(GuideIndex.self, from: data),
            Date().timeIntervalSince(cached.builtAt) < 3 * 3600 {
             guideIndex = cached.programmes
@@ -442,12 +568,13 @@ final class AppModel {
         defer { isLoadingGuide = false }
         do {
             let index = try await GuideIndex.download(client, from: Date().addingTimeInterval(-3600), to: Date().addingTimeInterval(10 * 3600))
+            guard source?.id == src.id else { return }
             guideIndex = index.programmes
             guideBuiltAt = index.builtAt
             titleTokens = [:]
             AppLog.write("guide: full guide loaded for \(index.programmes.count) channels")
             if persist {
-                let url = Self.guideCacheURL
+                let url = Self.guideCacheURL(for: src)
                 Task.detached(priority: .utility) { try? JSONEncoder().encode(index).write(to: url, options: .atomic) }
             }
         } catch {
@@ -456,7 +583,8 @@ final class AppModel {
     }
 
     func requestEPG(_ channel: Channel) {
-        guard let client else { return }
+        // Playlists don't come with a guide.
+        guard let client else { if epg[channel.id] == nil { epg[channel.id] = .unavailable }; return }
         let id = channel.id
         guard !epgInFlight.contains(id) else { return }
         if let fetched = epgFetchedAt[id] {
@@ -502,14 +630,14 @@ final class AppModel {
             favorites.insert(c.id)
             showToast("Added \(c.displayName) to Favorites")
         }
-        if persist { UserDefaults.standard.set(Array(favorites), forKey: "favorites") }
+        if persist { UserDefaults.standard.set(Array(favorites), forKey: "favorites" + (source?.storageSuffix ?? "")) }
     }
 
     func noteRecent(_ c: Channel) {
         recents.removeAll { $0 == c.id }
         recents.insert(c.id, at: 0)
         if recents.count > 20 { recents.removeLast(recents.count - 20) }
-        if persist { UserDefaults.standard.set(recents, forKey: "recents") }
+        if persist { UserDefaults.standard.set(recents, forKey: "recents" + (source?.storageSuffix ?? "")) }
     }
 
     // MARK: - Playback
@@ -562,9 +690,18 @@ final class AppModel {
         selectedChannelID = channel.id
         noteRecent(channel)
         requestEPG(channel)
-        guard let client else { return }
-        let url = client.streamURL(for: channel, format: effectiveFormat)
-        let options = playerOptions
+        let url: URL
+        var options = playerOptions
+        if let direct = channel.directURL {
+            // A playlist channel: its own address, with the browser identity its server wants; no rewind.
+            url = direct
+            options.timeshiftMinutes = 0
+            options.userAgent = channel.userAgent
+            options.referrer = channel.referrer
+        } else {
+            guard let client else { return }
+            url = client.streamURL(for: channel, format: effectiveFormat)
+        }
         zapTask?.cancel()
         player.prepare()
         if debounce {
@@ -610,11 +747,17 @@ final class AppModel {
         noteRecent(channel)
         requestEPG(channel)
         let account: [String: String]? = client.map {
-            ["name": self.account?.name ?? "My IPTV", "server": $0.server.absoluteString, "username": $0.username, "password": $0.password]
+            ["name": self.source?.name ?? "My IPTV", "server": $0.server.absoluteString, "username": $0.username, "password": $0.password]
         }
         Task {
             do {
-                try await cast.play(streamId: channel.id, on: tv, account: account)
+                if let direct = channel.directURL {
+                    // Playlist channels go to the TV as an address it plays itself.
+                    try await cast.play(url: direct, name: channel.displayName, logo: channel.iconURL,
+                                        userAgent: channel.userAgent, referrer: channel.referrer, on: tv)
+                } else {
+                    try await cast.play(streamId: channel.id, on: tv, account: account)
+                }
                 showToast("Playing on \(tv.displayName)")
             } catch {
                 castError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -758,6 +901,8 @@ final class AppModel {
         }
         if d.bool(forKey: "AntennaDevSearch") { showSearch = true }
         if let f = d.string(forKey: "AntennaDevFilter") { filter = f }
+        // -AntennaDevPlaylist <link>: also add a playlist source and show it.
+        if let link = d.string(forKey: "AntennaDevPlaylist") { await addPlaylist(name: "Test playlist", link: link) }
         let num = d.integer(forKey: "AntennaDevPlay")
         if num > 0, let c = channel(number: num) { play(c) }
         #if os(macOS)

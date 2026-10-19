@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    @State private var confirmSignOut = false
+    @State private var removing: IPTVSource?
 
     var body: some View {
         @Bindable var settings = model.settings
@@ -10,31 +10,51 @@ struct SettingsView: View {
             LazyVStack(alignment: .leading, spacing: 22) {
                 Text("Settings").font(.system(size: 22, weight: .semibold)).tracking(-0.3).padding(.top, 40)
 
-                group("Account") {
+                group("Sources") {
                     HStack(spacing: 14) {
-                        Avatar(name: model.account?.name ?? "IPTV", size: 44)
+                        Avatar(name: model.source?.name ?? "IPTV", size: 44)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(model.account?.name ?? "IPTV").font(.system(size: 15, weight: .semibold))
-                            Text("\(model.account?.username ?? "") · \(URL(string: model.account?.server ?? "")?.host() ?? "")")
-                                .foregroundStyle(Theme.muted)
+                            Text(model.source?.name ?? "IPTV").font(.system(size: 15, weight: .semibold))
+                            Text(sourceDetail(model.source)).foregroundStyle(Theme.muted)
                         }
                         Spacer()
                         Button("Refresh channels") { Task { await model.refresh(silent: false) } }
                             .buttonStyle(PillButtonStyle())
                             .disabled(model.isRefreshing)
-                        Button("Switch account") { model.beginSwitchAccount() }
+                        Button("Add a source") { model.beginAddSource() }
                             .buttonStyle(PillButtonStyle())
                     }
                     .padding(16)
                     HStack(spacing: 32) {
                         stat("Channels", model.channels.count.formatted())
-                        stat("Status", model.accountInfo?.status ?? "—")
-                        stat("Expires", model.accountInfo?.expiry?.formatted(.dateTime.day().month(.abbreviated).year()) ?? "Never")
-                        stat("Screens", screens)
+                        if model.source?.isPlaylist == false {
+                            stat("Status", model.accountInfo?.status ?? "—")
+                            stat("Expires", model.accountInfo?.expiry?.formatted(.dateTime.day().month(.abbreviated).year()) ?? "Never")
+                            stat("Screens", screens)
+                        } else {
+                            stat("Categories", model.categories.count.formatted())
+                        }
                         stat("Last refresh", model.lastRefresh.map { $0.formatted(.relative(presentation: .named)) } ?? "—")
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 16)
+                    // The other saved sources, one click away.
+                    ForEach(model.sources.filter { $0.id != model.source?.id }) { src in
+                        Divider().overlay(Theme.line)
+                        HStack(spacing: 12) {
+                            Image(systemName: src.isPlaylist ? "list.bullet.rectangle" : "antenna.radiowaves.left.and.right")
+                                .foregroundStyle(Theme.muted).frame(width: 22)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(src.name).font(.system(size: 13.5, weight: .medium))
+                                Text(sourceDetail(src)).font(.system(size: 12)).foregroundStyle(Theme.faint)
+                            }
+                            Spacer()
+                            Button("Switch") { model.switchSource(to: src) }.buttonStyle(PillButtonStyle())
+                            Button { removing = src } label: { Image(systemName: "trash") }
+                                .buttonStyle(.plain).foregroundStyle(Theme.muted).help("Remove \(src.name)")
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                    }
                 }
 
                 group("Playback") {
@@ -94,13 +114,13 @@ struct SettingsView: View {
                     .padding(16)
                 }
 
-                Button("Sign out") { confirmSignOut = true }
+                Button("Remove \(model.source?.name ?? "this source")") { removing = model.source }
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.live)
-                    .confirmationDialog("Sign out of \(model.account?.name ?? "this account")?", isPresented: $confirmSignOut) {
-                        Button("Sign out", role: .destructive) { model.signOut() }
+                    .confirmationDialog("Remove \(removing?.name ?? "this source")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+                        Button("Remove", role: .destructive) { if let r = removing { model.removeSource(r) }; removing = nil }
                     } message: {
-                        Text("Your login is removed from this Mac. Favorites stay.")
+                        Text(removing?.isPlaylist == true ? "Its channels and favorites are removed from this Mac." : "Its login, channels and favorites are removed from this Mac.")
                     }
             }
             .frame(maxWidth: 760, alignment: .leading)
@@ -109,6 +129,11 @@ struct SettingsView: View {
             .padding(.bottom, 40)
         }
         .flatScrollEdges()
+    }
+
+    private func sourceDetail(_ src: IPTVSource?) -> String {
+        guard let src else { return "" }
+        return src.isPlaylist ? "Playlist · \(src.host)" : "\(src.username) · \(src.host)"
     }
 
     private var screens: String {

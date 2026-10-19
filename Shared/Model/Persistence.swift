@@ -48,31 +48,82 @@ struct SavedAccount: Codable, Equatable {
         guard let d = UserDefaults.standard.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(SavedAccount.self, from: d)
     }
-    func save() { UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: Self.key) }
     static func clear() { UserDefaults.standard.removeObject(forKey: key) }
 }
 
+/// Where channels come from: an IPTV subscription (Xtream Codes) or a playlist link (M3U), such as iptv-org's
+/// free channels. You can keep several and switch between them; each keeps its own favorites and channel list.
+struct IPTVSource: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable { case xtream, playlist }
+
+    var id: String
+    var kind: Kind
+    var name: String
+    /// The subscription's server, or the playlist's address.
+    var server: String
+    /// Empty for playlists.
+    var username: String
+
+    var isPlaylist: Bool { kind == .playlist }
+    /// The subscription's password is in the Keychain under this name (same as before sources existed).
+    var keychainKey: String { "\(server)|\(username)" }
+
+    /// "provider.example" or "iptv-org.github.io", for menus.
+    var host: String { URL(string: server)?.host() ?? server }
+
+    /// The first subscription keeps the storage names it had before there were several sources.
+    var storageSuffix: String { id == Self.originalID ? "" : "-\(id)" }
+    static let originalID = "main"
+}
+
+/// The saved sources and which one is showing. Moves the single account of older versions over once.
+enum SourceStore {
+    private static let listKey = "sources"
+    private static let activeKey = "activeSource"
+
+    static func load() -> (sources: [IPTVSource], activeID: String?) {
+        let d = UserDefaults.standard
+        if let data = d.data(forKey: listKey), let list = try? JSONDecoder().decode([IPTVSource].self, from: data) {
+            return (list, d.string(forKey: activeKey) ?? list.first?.id)
+        }
+        // Older versions had one subscription; it becomes the first source, keeping its password and caches.
+        guard let acc = SavedAccount.load() else { return ([], nil) }
+        let migrated = IPTVSource(id: IPTVSource.originalID, kind: .xtream, name: acc.name, server: acc.server, username: acc.username)
+        save([migrated], activeID: migrated.id)
+        SavedAccount.clear()
+        return ([migrated], migrated.id)
+    }
+
+    static func save(_ sources: [IPTVSource], activeID: String?) {
+        let d = UserDefaults.standard
+        d.set(try? JSONEncoder().encode(sources), forKey: listKey)
+        d.set(activeID, forKey: activeKey)
+    }
+}
+
 enum LineupCache {
-    private static var url: URL {
+    static var directory: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "Antenna", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appending(path: "lineup.json")
+        return dir
     }
 
-    static func load() -> Lineup? {
-        guard let d = try? Data(contentsOf: url) else { return nil }
+    private static func url(_ source: IPTVSource) -> URL { directory.appending(path: "lineup\(source.storageSuffix).json") }
+
+    static func load(_ source: IPTVSource) -> Lineup? {
+        guard let d = try? Data(contentsOf: url(source)) else { return nil }
         return try? JSONDecoder().decode(Lineup.self, from: d)
     }
 
-    static func save(_ lineup: Lineup) {
-        let target = url
+    static func save(_ lineup: Lineup, for source: IPTVSource) {
+        let target = url(source)
         Task.detached(priority: .utility) {
             if let d = try? JSONEncoder().encode(lineup) { try? d.write(to: target, options: .atomic) }
         }
     }
 
-    static func clear() { try? FileManager.default.removeItem(at: url) }
+    static func clear(_ source: IPTVSource) { try? FileManager.default.removeItem(at: url(source)) }
 }
 
 enum BufferSize: Int, CaseIterable, Identifiable {

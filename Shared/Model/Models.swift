@@ -34,6 +34,11 @@ struct Channel: Codable, Identifiable, Hashable {
     let categoryID: String
     let epgID: String?
     let hasArchive: Bool
+    /// Playlist channels carry their own address (and sometimes the browser identity the server insists on);
+    /// subscription channels get theirs from the provider.
+    var directURL: URL? = nil
+    var userAgent: String? = nil
+    var referrer: String? = nil
 
     static func == (a: Channel, b: Channel) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }

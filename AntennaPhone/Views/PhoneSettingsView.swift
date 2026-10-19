@@ -2,30 +2,53 @@ import SwiftUI
 
 struct PhoneSettingsView: View {
     @Environment(AppModel.self) private var model
-    @State private var confirmSignOut = false
+    @State private var removing: IPTVSource?
 
     var body: some View {
         @Bindable var settings = model.settings
         NavigationStack {
             Form {
-                Section("Account") {
+                Section("Source") {
                     HStack(spacing: 12) {
-                        Avatar(name: model.account?.name ?? "IPTV", size: 40)
+                        Avatar(name: model.source?.name ?? "IPTV", size: 40)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(model.account?.name ?? "IPTV").font(.system(size: 16, weight: .semibold))
-                            Text("\(model.account?.username ?? "") · \(URL(string: model.account?.server ?? "")?.host() ?? "")")
-                                .font(.system(size: 13)).foregroundStyle(Theme.muted)
+                            Text(model.source?.name ?? "IPTV").font(.system(size: 16, weight: .semibold))
+                            Text(detail(model.source)).font(.system(size: 13)).foregroundStyle(Theme.muted)
                         }
                     }
                     LabeledContent("Channels", value: model.channels.count.formatted())
-                    LabeledContent("Status", value: model.accountInfo?.status ?? "—")
-                    LabeledContent("Expires", value: model.accountInfo?.expiry?.formatted(.dateTime.day().month(.abbreviated).year()) ?? "Never")
-                    if let max = model.accountInfo?.maxConnections {
-                        LabeledContent("Screens at once", value: "\(max)")
+                    if model.source?.isPlaylist == false {
+                        LabeledContent("Status", value: model.accountInfo?.status ?? "—")
+                        LabeledContent("Expires", value: model.accountInfo?.expiry?.formatted(.dateTime.day().month(.abbreviated).year()) ?? "Never")
+                        if let max = model.accountInfo?.maxConnections {
+                            LabeledContent("Screens at once", value: "\(max)")
+                        }
                     }
                     Button(model.isRefreshing ? "Refreshing…" : "Refresh channels") { Task { await model.refresh(silent: false) } }
                         .disabled(model.isRefreshing)
-                    Button("Switch account") { model.beginSwitchAccount() }
+                }
+
+                Section {
+                    ForEach(model.sources.filter { $0.id != model.source?.id }) { src in
+                        Button { model.switchSource(to: src) } label: {
+                            HStack {
+                                Image(systemName: src.isPlaylist ? "list.bullet.rectangle" : "antenna.radiowaves.left.and.right")
+                                    .foregroundStyle(Theme.muted).frame(width: 24)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(src.name).foregroundStyle(Theme.fg)
+                                    Text(detail(src)).font(.system(size: 12)).foregroundStyle(Theme.faint)
+                                }
+                                Spacer()
+                                Text("Switch").foregroundStyle(Theme.accent)
+                            }
+                        }
+                        .swipeActions { Button("Remove", role: .destructive) { removing = src } }
+                    }
+                    Button { model.beginAddSource() } label: { Label("Add a source", systemImage: "plus") }
+                } header: {
+                    Text("Other sources")
+                } footer: {
+                    Text("A source is an IPTV subscription or a playlist link (M3U), like iptv-org's free channels. Each keeps its own favorites. Swipe left on one to remove it.")
                 }
 
                 Section {
@@ -69,19 +92,24 @@ struct PhoneSettingsView: View {
                 }
 
                 Section {
-                    Button("Sign out", role: .destructive) { confirmSignOut = true }
+                    Button("Remove \(model.source?.name ?? "this source")", role: .destructive) { removing = model.source }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
             .navigationTitle("Settings")
-            .confirmationDialog("Sign out of \(model.account?.name ?? "this account")?", isPresented: $confirmSignOut,
+            .confirmationDialog("Remove \(removing?.name ?? "this source")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                                 titleVisibility: .visible) {
-                Button("Sign out", role: .destructive) { model.signOut() }
+                Button("Remove", role: .destructive) { if let r = removing { model.removeSource(r) }; removing = nil }
             } message: {
-                Text("Your login is removed from this phone. Favorites stay.")
+                Text(removing?.isPlaylist == true ? "Its channels and favorites are removed from this phone." : "Its login, channels and favorites are removed from this phone.")
             }
         }
+    }
+
+    private func detail(_ src: IPTVSource?) -> String {
+        guard let src else { return "" }
+        return src.isPlaylist ? "Playlist · \(src.host)" : "\(src.username) · \(src.host)"
     }
 
     private func tip(_ symbol: String, _ text: String) -> some View {

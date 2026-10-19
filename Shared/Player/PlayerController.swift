@@ -51,6 +51,9 @@ final class PlayerController: NSObject {
         var autoReconnect: Bool
         /// How far back you can rewind. 0 turns the local recording off.
         var timeshiftMinutes: Int
+        /// Some playlist channels only answer a browser-like identity or a given referring page.
+        var userAgent: String? = nil
+        var referrer: String? = nil
     }
 
     /// The rewindable window: what's recorded, and where playback is within it.
@@ -387,6 +390,8 @@ final class PlayerController: NSObject {
         media.addOption(":live-caching=\(current.options.bufferMs)")
         media.addOption(current.options.hardwareDecoding ? ":avcodec-hw=any" : ":avcodec-hw=none")
         media.addOption(":http-reconnect")
+        if let ua = current.options.userAgent { media.addOption(":http-user-agent=\(ua)") }
+        if let ref = current.options.referrer { media.addOption(":http-referrer=\(ref)") }
         mp.media = media
         openedAt = Date()
         mp.play()

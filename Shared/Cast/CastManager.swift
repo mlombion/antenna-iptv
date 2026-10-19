@@ -140,6 +140,26 @@ final class CastManager {
         startPolling()
     }
 
+    /// Sends a playlist channel (an address the TV plays itself, from a free M3U playlist for example).
+    func play(url: URL, name: String, logo: URL?, userAgent: String?, referrer: String?, on device: Device) async throws {
+        isSending = true
+        defer { isSending = false }
+        let base = try await resolve(device)
+        var direct: [String: Any] = ["url": url.absoluteString, "name": name]
+        if let logo { direct["logo"] = logo.absoluteString }
+        if let userAgent { direct["userAgent"] = userAgent }
+        if let referrer { direct["referrer"] = referrer }
+        let (data, response) = try await post(base.appending(path: "play"), ["direct": direct])
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+            // Older TV apps only know subscription channels.
+            throw CastError(message: code == 400 && message == "Missing channel" ? "Update Antenna on the TV to play playlist channels." : message ?? "The TV didn't accept the channel (\(code)).")
+        }
+        active = device
+        startPolling()
+    }
+
     /// Sends a movie or episode (and the source to play) to `device`.
     func playStremio(_ body: [String: Any], on device: Device) async throws {
         isSending = true
