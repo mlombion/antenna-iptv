@@ -1,6 +1,6 @@
 # Antenna IPTV
 
-A fast, modern player for your **IPTV subscription** (Xtream Codes) and your **Stremio** library, on **Mac,
+A fast, modern player for your **IPTV subscription** (Xtream Codes), **playlist links** (M3U) and your **Stremio** library, on **Mac,
 iPhone, Android phones and Android TV** (Google TV boxes, projectors), with your phone as a remote.
 
 Built to replace IPTV Smarters Pro: it opens fast, stays open, and looks like a streaming app.
@@ -10,14 +10,18 @@ Built to replace IPTV Smarters Pro: it opens fast, stays open, and looks like a 
 ## What it does
 
 **Live TV**
+- Several sources: your IPTV subscription and any playlist link (M3U), like [iptv-org](https://github.com/iptv-org/iptv)'s
+  free channels (one click when you add a source). Switch between them; each keeps its own channels and favorites
 - Channels by category, favorites, recently watched, and a TV guide grid
 - Search channels *and* shows: type "Formula 1" to see which channels show it now or later today
 - Rewind and pause live TV (the channel you're watching is recorded locally, 30 min by default)
 - Picture in picture on Mac, iPhone and Android phones (go home while watching and it floats)
+- On the Mac, Antenna's own volume goes up to 200% for quiet streams, without touching the Mac's volume
 - On phones: swipe sideways to change channel, up and down for volume and brightness, double-tap to skip 10 s
 
 **Movies & Series** (optional, with a Stremio account)
 - Your Stremio library, Continue Watching and installed add-ons: catalogs, search, episodes, sources
+- On the Mac, click any row's title (or See all) to see the whole row as a full-screen grid
 - Progress is saved back to your Stremio account, so the official Stremio apps stay in sync
 - Torrent sources stream through a built-in engine on every device; direct links play as they are
 - Subtitles from your add-ons (OpenSubtitles and others), audio tracks, next episode
@@ -53,8 +57,8 @@ Android asks (*Install unknown apps*).
 - **From a computer** with adb: enable developer options and network debugging on the TV, then
   `adb connect <tv-ip>:5555` and `adb install Antenna-IPTV-Android-<version>.apk`.
 
-To sign in, the TV shows a QR code: scan it with your phone and type your IPTV details there instead of with the
-remote.
+To sign in, the TV shows a QR code: scan it with your phone and type your IPTV details (or a playlist link) there
+instead of with the remote. Or press "Add free channels (iptv-org)" to start with free channels right away.
 
 ### iPhone (iOS 17+)
 Apple doesn't allow installing iPhone apps from a website, so use one of these free tools with your own Apple ID:
@@ -67,7 +71,9 @@ The first time, allow the app under *Settings → General → VPN & Device Manag
 *Settings → Privacy & Security → Developer Mode* if asked.
 
 ## Getting started
-1. **Live TV:** sign in with the server URL, username and password from your IPTV provider.
+1. **Live TV:** sign in with the server URL, username and password from your IPTV provider, or add a playlist link
+   (M3U). No subscription? Pick "Free channels from iptv-org". Add more sources later from Settings (or the sidebar on
+   the Mac) and switch between them.
 2. **Movies & Series (optional):** open Movies & Series and sign in to Stremio. The sign-in happens on Stremio's own
    page (Facebook, Apple or email); Antenna only receives a session key.
 3. **Play on TV:** install Antenna on the TV and keep it on the same Wi-Fi as your phone. A TV button appears
@@ -85,13 +91,14 @@ The TV part of the remote is an accessibility service, so Android asks you to al
 It only accepts phones on your home network, and it can only tap, scroll and press buttons where you point.
 
 ## Privacy
-Antenna has no server and collects nothing. It connects to your IPTV provider and, if you use Movies & Series,
+Antenna has no server and collects nothing. It connects to your IPTV provider (or the playlists you add) and, if you use Movies & Series,
 to Stremio's account service, the add-ons you installed and, for torrent sources, other torrent users.
 Your IPTV password stays in the Keychain (Apple) or encrypted storage (Android).
 
 ## Please note
-Antenna is a player. It doesn't include, host or link to any channels, movies or series: you bring your own IPTV
-subscription and choose your own Stremio add-ons. Streaming a torrent means downloading it from, and sharing it
+Antenna is a player. It doesn't include or host any channels, movies or series: you bring your own IPTV subscription
+or playlists and choose your own Stremio add-ons. The iptv-org suggestion is a link to a public list of freely available
+channels maintained by its own community. Streaming a torrent means downloading it from, and sharing it
 with, other people while you watch. Only watch content you have the right to watch where you live.
 
 Not affiliated with Stremio, VideoLAN or any IPTV provider.
