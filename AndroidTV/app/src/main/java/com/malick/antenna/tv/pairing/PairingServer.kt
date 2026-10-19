@@ -17,7 +17,11 @@ import kotlin.concurrent.thread
  * computer, enter the code shown on the TV plus the provider details, and the TV signs in.
  * The code stops anyone else on the network from sending a login.
  */
-class PairingServer(private val onLogin: (name: String, server: String, user: String, pass: String) -> Unit) {
+class PairingServer(
+    private val onLogin: (name: String, server: String, user: String, pass: String) -> Unit,
+    /** A playlist link (M3U) typed on the phone instead of a subscription. */
+    private val onPlaylist: (name: String, link: String) -> Unit = { _, _ -> },
+) {
     var address by mutableStateOf<String?>(null); private set
     var code by mutableStateOf(newCode()); private set
     private var socket: ServerSocket? = null
@@ -63,6 +67,9 @@ class PairingServer(private val onLogin: (name: String, server: String, user: St
             }
             if (form["code"]?.trim() != code) {
                 "403 Forbidden" to page("That code doesn't match the one on your TV. Check the TV screen and try again.", error = true)
+            } else if (form["kind"] == "playlist") {
+                onPlaylist(form["name"].orEmpty(), form["link"].orEmpty())
+                "200 OK" to page("Sent. Look at your TV — it's loading the playlist now.", done = true)
             } else {
                 onLogin(form["name"].orEmpty(), form["server"].orEmpty(), form["username"].orEmpty(), form["password"].orEmpty())
                 "200 OK" to page("Sent. Look at your TV — it's signing in now.", done = true)
@@ -98,6 +105,7 @@ class PairingServer(private val onLogin: (name: String, server: String, user: St
           button{width:100%;height:50px;margin-top:22px;border:0;border-radius:12px;background:#F2B544;color:#1B1406;font-weight:600;font-size:16px}
           .msg{padding:12px 14px;border-radius:10px;margin-bottom:18px;background:${if (error) "rgba(255,81,81,.15)" else "rgba(70,194,138,.15)"}}
           small{display:block;color:#5F6879;margin-top:16px;font-size:12px}
+          h2{font-size:18px;margin:34px 0 6px}a{color:#F2B544}
         </style></head><body><main>
         <h1>Antenna <b>IPTV</b></h1>
         ${if (message != null) "<div class=\"msg\">$message</div>" else ""}
@@ -109,6 +117,15 @@ class PairingServer(private val onLogin: (name: String, server: String, user: St
           <label for="server">Server URL</label><input id="server" name="server" placeholder="http://provider.example:8080" autocapitalize="off" autocorrect="off" required>
           <label for="username">Username</label><input id="username" name="username" autocapitalize="off" autocorrect="off" required>
           <label for="password">Password</label><input id="password" name="password" type="password" required>
+          <button type="submit">Send to TV</button>
+        </form>
+        <h2>Or a playlist link (M3U)</h2>
+        <p>Free channels, or your provider's m3u link. <a href="#" onclick="document.getElementById('link').value='https://iptv-org.github.io/iptv/index.m3u';document.getElementById('pname').value='Free TV (iptv-org)';return false">Use iptv-org's free channels</a></p>
+        <form method="post">
+          <input type="hidden" name="kind" value="playlist">
+          <label for="pcode">Code shown on your TV</label><input id="pcode" name="code" inputmode="numeric" maxlength="4" required ${if (prefill != null) "value=\"$prefill\"" else ""}>
+          <label for="pname">Name</label><input id="pname" name="name" placeholder="Free TV">
+          <label for="link">Playlist link</label><input id="link" name="link" placeholder="https://example.com/playlist.m3u" autocapitalize="off" autocorrect="off" required>
           <button type="submit">Send to TV</button>
         </form>
         <small>This page only works on your home network while the TV shows the sign-in screen. Your details go straight to the TV.</small>

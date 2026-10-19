@@ -120,7 +120,7 @@ private fun SideNav(vm: AppViewModel, navFocus: androidx.compose.ui.focus.FocusR
         NavItem(vm, Section.Favorites, "Favorites", Icons.Filled.Star, open, navFocus)
         Spacer(Modifier.weight(1f))
         NavItem(vm, Section.Settings, "Settings", Icons.Filled.Settings, open, navFocus)
-        if (open) Text(vm.account?.name ?: "", color = Palette.faint, fontSize = 12.sp, modifier = Modifier.padding(start = 10.dp, top = 10.dp))
+        if (open) Text(vm.source?.name ?: "", color = Palette.faint, fontSize = 12.sp, modifier = Modifier.padding(start = 10.dp, top = 10.dp))
     }
 }
 

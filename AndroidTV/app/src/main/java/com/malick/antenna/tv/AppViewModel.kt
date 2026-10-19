@@ -22,6 +22,8 @@ import com.malick.antenna.tv.data.LiveCategory
 import com.malick.antenna.tv.data.Lineup
 import com.malick.antenna.tv.data.Programme
 import com.malick.antenna.tv.data.SavedAccount
+import com.malick.antenna.tv.data.Source
+import com.malick.antenna.tv.data.M3uPlaylist
 import com.malick.antenna.tv.data.Storage
 import com.malick.antenna.tv.data.XtreamClient
 import com.malick.antenna.tv.pairing.PairingServer
@@ -49,9 +51,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CastHandler {
     var phase by mutableStateOf(Phase.Launching); private set
     var loginError by mutableStateOf<String?>(null)
     var connectStep by mutableStateOf<String?>(null); private set
-    var account by mutableStateOf<SavedAccount?>(null); private set
+    /** Every saved source (subscriptions and playlist links) and the one whose channels are showing. */
+    var sources by mutableStateOf<List<Source>>(emptyList()); private set
+    var source by mutableStateOf<Source?>(null); private set
+    /** The subscription on screen (null while a playlist shows), for Play on TV and the phone's status. */
+    val account: SavedAccount? get() = source?.takeIf { !it.isPlaylist }?.toAccount()
     var accountInfo by mutableStateOf<AccountInfo?>(null); private set
     private var client: XtreamClient? = null
+    private var playlist: M3uPlaylist? = null
 
     var allCategories by mutableStateOf<List<LiveCategory>>(emptyList()); private set
     var channels by mutableStateOf<List<Channel>>(emptyList()); private set
@@ -65,8 +72,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CastHandler {
     var guideCategory by mutableStateOf<String?>(null)
     var toast by mutableStateOf<String?>(null); private set
 
-    var favorites by mutableStateOf(storage.favorites); private set
-    var recents by mutableStateOf(storage.recents); private set
+    var favorites by mutableStateOf<Set<Int>>(emptySet()); private set
+    var recents by mutableStateOf<List<Int>>(emptyList()); private set
     var hideAdult by mutableStateOf(storage.hideAdult)
         private set
 
@@ -88,7 +95,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CastHandler {
     val phone by lazy { com.malick.antenna.tv.phone.PhoneModel(this, app, viewModelScope) }
 
     /** Lets a phone or computer on the same Wi-Fi send the login, so nobody types a password with the remote. */
-    val pairing = PairingServer { name, server, user, pass -> viewModelScope.launch { login(name, server, user, pass) } }
+    val pairing = PairingServer(
+        onLogin = { name, server, user, pass -> viewModelScope.launch { login(name, server, user, pass) } },
+        onPlaylist = { name, link -> viewModelScope.launch { addPlaylist(name, link) } },
+    )
 
     init {
         com.malick.antenna.tv.player.TimeshiftRecorder.removeLeftovers(app)
@@ -97,26 +107,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CastHandler {
     }
 
     private fun start() {
-        val saved = storage.account
-        val base = saved?.let { XtreamClient.normalize(it.server) }
-        if (saved == null || base == null) { phase = Phase.SignedOut; if (isTv) pairing.start(); return }
-        account = saved
-        client = XtreamClient(base, saved.username, saved.password)
-        val cached = storage.loadLineup()
-        if (cached != null) {
+        sources = storage.sources
+        val active = sources.firstOrNull { it.id == storage.activeSourceId } ?: sources.firstOrNull()
+        if (active == null) { phase = Phase.SignedOut; if (isTv) pairing.start(); return }
+        viewModelScope.launch { if (!activate(active)) { phase = Phase.SignedOut; if (isTv) pairing.start() } }
+    }
+
+    /** Shows a saved source: its saved channel list straight away (refreshed in the background), else a fresh download. */
+    private suspend fun activate(src: Source): Boolean {
+        if (src.isPlaylist) {
+            playlist = M3uPlaylist(src.server); client = null
+        } else {
+            val base = XtreamClient.normalize(src.server) ?: return false
+            client = XtreamClient(base, src.username, src.password); playlist = null
+        }
+        show(src)
+        storage.loadLineup(src)?.let { cached ->
             apply(cached)
             phase = Phase.Ready
             viewModelScope.launch { refresh(silent = true) }
-        } else {
-            phase = Phase.Connecting
-            viewModelScope.launch {
-                runCatching { load(client!!) }
-                    .onSuccess { apply(it); storage.saveLineup(it); phase = Phase.Ready }
-                    .onFailure { loginError = it.message; phase = Phase.SignedOut; if (isTv) pairing.start() }
+            return true
+        }
+        phase = Phase.Connecting
+        return runCatching { loadCurrent() }
+            .onSuccess { apply(it); storage.saveLineup(src, it); phase = Phase.Ready }
+            .onFailure { loginError = it.message }
+            .isSuccess
+    }
+
+    /** Makes [src] the source on screen: its favorites and recents, a clean guide, the first category. */
+    private fun show(src: Source) {
+        source = src
+        storage.activeSourceId = src.id
+        favorites = storage.favorites(src)
+        recents = storage.recents(src)
+        epg.clear(); epgFetchedAt.clear()
+        selectedCategory = LiveCategory.ALL
+        selectedChannelId = null
+        zapList = emptyList()
+    }
+
+    /** Switches to another saved source; if it can't be opened, the previous one comes back. */
+    fun switchSource(src: Source) {
+        if (src.id == source?.id) return
+        val previous = source
+        stopPlaying()
+        stremio.stopPlayback()
+        loginError = null
+        viewModelScope.launch {
+            if (activate(src)) {
+                section = Section.Live
+                if (!isTv) phone.tab = com.malick.antenna.tv.phone.PhoneTab.Live
+                showToast("${src.name} · ${channels.size} channels")
+            } else {
+                showToast("Couldn't open ${src.name}. ${loginError ?: ""}")
+                if (previous != null) activate(previous) else phase = Phase.SignedOut
             }
         }
     }
 
+    /** Adds (or updates) an IPTV subscription and shows it. */
     suspend fun login(name: String, server: String, username: String, password: String) {
         loginError = null
         val base = XtreamClient.normalize(server) ?: run { loginError = "That server URL doesn't look right. It usually looks like http://example.com:8080."; return }
@@ -125,37 +175,101 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CastHandler {
         phase = Phase.Connecting
         runCatching { load(newClient) }
             .onSuccess { lineup ->
-                val acc = SavedAccount(name.ifBlank { "My IPTV" }, base.toString(), username.trim(), password.trim())
-                storage.account = acc
-                storage.saveLineup(lineup)
-                account = acc
-                client = newClient
-                epg.clear(); epgFetchedAt.clear()
-                apply(lineup)
-                pairing.stop()
-                phase = Phase.Ready
-                section = Section.Live
-                showToast("Connected · ${channels.size} channels")
+                val existing = sources.firstOrNull { !it.isPlaylist && it.server == base.toString() && it.username == username.trim() }
+                val src = Source(existing?.id ?: newSourceId(), Source.XTREAM, name.ifBlank { "My IPTV" }, base.toString(), username.trim(), password.trim())
+                client = newClient; playlist = null
+                finishAdding(src, lineup)
             }
-            .onFailure { loginError = it.message; phase = Phase.SignedOut }
+            .onFailure { loginError = it.message; phase = if (source == null) Phase.SignedOut else Phase.Ready }
     }
 
-    fun signOut() {
+    /** Adds (or updates) a playlist link (M3U), like iptv-org's free channels, and shows it. */
+    suspend fun addPlaylist(name: String, link: String) {
+        loginError = null
+        val url = M3uPlaylist.normalize(link) ?: run { loginError = "That doesn't look like a link. It usually starts with http:// or https://."; return }
+        val list = M3uPlaylist(url)
+        phase = Phase.Connecting
+        connectStep = "Downloading the playlist"
+        runCatching { list.load() }
+            .onSuccess { lineup ->
+                connectStep = null
+                val existing = sources.firstOrNull { it.isPlaylist && it.server == url }
+                val host = runCatching { java.net.URI(url).host }.getOrNull() ?: "Playlist"
+                val src = Source(existing?.id ?: newSourceId(), Source.PLAYLIST, name.ifBlank { host }, url)
+                playlist = list; client = null
+                finishAdding(src, lineup)
+            }
+            .onFailure { connectStep = null; loginError = it.message; phase = if (source == null) Phase.SignedOut else Phase.Ready }
+    }
+
+    private fun newSourceId() = if (sources.isEmpty()) Source.MAIN else java.util.UUID.randomUUID().toString()
+
+    private fun finishAdding(src: Source, lineup: Lineup) {
         stopPlaying()
-        storage.account = null
-        storage.clearLineup()
-        account = null; client = null; accountInfo = null
-        allCategories = emptyList(); channels = emptyList(); reindex()
-        epg.clear()
+        sources = sources.filterNot { it.id == src.id } + src
+        storage.sources = sources
+        storage.saveLineup(src, lineup)
+        show(src)
+        apply(lineup)
+        pairing.stop()
+        phase = Phase.Ready
+        section = Section.Live
+        if (!isTv) phone.tab = com.malick.antenna.tv.phone.PhoneTab.Live
+        showToast("${src.name} · ${channels.size} channels")
+    }
+
+    /** Opens the add-a-source screen; the current source stays until a new one connects. */
+    fun beginAddSource() {
+        stopPlaying()
+        loginError = null
         phase = Phase.SignedOut
         if (isTv) pairing.start()
     }
 
+    fun cancelAddSource() {
+        if (source == null || channels.isEmpty()) return
+        pairing.stop()
+        loginError = null
+        phase = Phase.Ready
+    }
+
+    /** Forgets a source (its login, favorites and saved channels). Removing the one on screen shows the next. */
+    fun removeSource(src: Source) {
+        val wasActive = src.id == source?.id
+        if (wasActive) stopPlaying()
+        sources = sources.filterNot { it.id == src.id }
+        storage.sources = sources
+        storage.forget(src)
+        if (!wasActive) { showToast("Removed ${src.name}"); return }
+        val next = sources.firstOrNull()
+        if (next != null) {
+            viewModelScope.launch { if (!activate(next)) phase = Phase.SignedOut }
+        } else {
+            source = null; client = null; playlist = null; accountInfo = null
+            storage.activeSourceId = null
+            allCategories = emptyList(); channels = emptyList(); reindex()
+            epg.clear()
+            phase = Phase.SignedOut
+            if (isTv) pairing.start()
+        }
+    }
+
+    /** Removes the source on screen. */
+    fun signOut() { source?.let(::removeSource) }
+
     suspend fun refresh(silent: Boolean) {
-        val c = client ?: return
-        runCatching { load(c) }
-            .onSuccess { apply(it); storage.saveLineup(it); if (!silent) showToast("Channels refreshed · ${channels.size} channels") }
+        val src = source ?: return
+        runCatching { loadCurrent() }
+            .onSuccess { if (source?.id == src.id) { apply(it); storage.saveLineup(src, it); if (!silent) showToast("Channels refreshed · ${channels.size} channels") } }
             .onFailure { if (!silent) showToast("Couldn't refresh channels. ${it.message}") }
+    }
+
+    /** The channel list of the source on screen, from the subscription or the playlist. */
+    private suspend fun loadCurrent(): Lineup {
+        client?.let { return load(it) }
+        val list = playlist ?: error("No source")
+        connectStep = "Downloading the playlist"
+        try { return list.load() } finally { connectStep = null }
     }
 
     private suspend fun load(c: XtreamClient): Lineup {
@@ -226,7 +340,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CastHandler {
     }
 
     fun requestEpg(c: Channel) {
-        val client = client ?: return
+        // Playlists don't come with a guide.
+        val client = client ?: run { if (epg[c.id] == null) epg[c.id] = EpgState.Unavailable; return }
         val id = c.id
         if (id in epgInFlight) return
         val fetched = epgFetchedAt[id]
@@ -261,7 +376,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CastHandler {
 
     fun toggleFavorite(c: Channel) {
         favorites = if (c.id in favorites) favorites - c.id else favorites + c.id
-        storage.favorites = favorites
+        source?.let { storage.setFavorites(it, favorites) }
         showToast(if (c.id in favorites) "Added ${c.displayName} to Favorites" else "Removed ${c.displayName} from Favorites")
     }
 
@@ -299,18 +414,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CastHandler {
         playing = c
         selectedChannelId = c.id
         recents = (listOf(c.id) + recents.filter { it != c.id }).take(20)
-        storage.recents = recents
+        source?.let { storage.setRecents(it, recents) }
         requestEpg(c)
-        val client = client ?: return
-        val url = client.streamUrl(c, effectiveFormat)
-        val fallback = client.streamUrl(c, if (effectiveFormat == "ts") "m3u8" else "ts")
+        // Playlist channels play their own address, with the identity their server wants, and no rewind.
+        val direct = c.url
+        val client = client
+        if (direct == null && client == null) return
+        val url = direct ?: client!!.streamUrl(c, effectiveFormat)
+        val fallback = if (direct != null) null else client!!.streamUrl(c, if (effectiveFormat == "ts") "m3u8" else "ts")
+        val rewind = if (direct != null) 0 else storage.rewindMinutes
         zapJob?.cancel()
         player.prepareSwitch()
         if (debounce) {
             // Holding the button flips through channels; only open the one you stop on.
-            zapJob = viewModelScope.launch { delay(260); player.load(url, fallback, storage.bufferMs, storage.rewindMinutes) }
+            zapJob = viewModelScope.launch { delay(260); player.load(url, fallback, storage.bufferMs, rewind, c.userAgent, c.referrer) }
         } else {
-            player.load(url, fallback, storage.bufferMs, storage.rewindMinutes)
+            player.load(url, fallback, storage.bufferMs, rewind, c.userAgent, c.referrer)
         }
     }
 
@@ -350,15 +469,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app), CastHandler {
             (XtreamClient.normalize(current.server)?.host == XtreamClient.normalize(account.server)?.host && current.username == account.username))
         if (!sameAccount) {
             val acc = account ?: return "Sign this TV in first."
-            val password = acc.password ?: return "This TV is signed in to a different subscription."
-            login(acc.name, acc.server, acc.username, password)
-            if (phase != Phase.Ready) return loginError ?: "The TV couldn't sign in."
+            // The TV may already have that subscription as another source: switch to it.
+            val saved = sources.firstOrNull { !it.isPlaylist && XtreamClient.normalize(it.server)?.host == XtreamClient.normalize(acc.server)?.host && it.username == acc.username }
+            if (saved != null) {
+                stopPlaying()
+                if (!activate(saved)) return loginError ?: "The TV couldn't open that subscription."
+            } else {
+                val password = acc.password ?: return "This TV is signed in to a different subscription."
+                login(acc.name, acc.server, acc.username, password)
+                if (phase != Phase.Ready) return loginError ?: "The TV couldn't sign in."
+            }
         }
         val ch = byId[streamId] ?: run {
             refresh(silent = true)
             byId[streamId]
         } ?: return "That channel isn't in the TV's channel list."
         play(ch)
+        showToast("Playing from your phone")
+        return null
+    }
+
+    /** A playlist channel sent from a phone or Mac: an address the TV plays itself, whatever source is showing. */
+    override suspend fun castDirect(body: JSONObject): String? {
+        val url = body.optString("url").ifEmpty { return "Missing channel" }
+        val name = body.optString("name").ifEmpty { "Channel" }
+        withTimeoutOrNull(20_000) { snapshotFlow { phase }.first { it == Phase.Ready || it == Phase.SignedOut } }
+        stremio.stopPlayback()
+        val (clean, quality) = Channel.clean(name)
+        val ch = byId.values.firstOrNull { it.url == url } ?: Channel(
+            (url.hashCode() and 0x7FFFFFFF), 0, name, clean, quality, body.optString("logo").ifEmpty { null }, "", null, url,
+            body.optString("userAgent").ifEmpty { null }, body.optString("referrer").ifEmpty { null },
+        )
+        play(ch, listOf(ch))
         showToast("Playing from your phone")
         return null
     }

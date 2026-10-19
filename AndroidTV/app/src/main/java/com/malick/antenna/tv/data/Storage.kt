@@ -4,9 +4,37 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKeys
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 
 data class SavedAccount(val name: String, val server: String, val username: String, val password: String)
+
+/**
+ * Where channels come from: an IPTV subscription (Xtream Codes) or a playlist link (M3U), such as iptv-org's free
+ * channels. Several can be saved; each keeps its own channel list and favorites.
+ */
+data class Source(val id: String, val kind: String, val name: String, val server: String, val username: String = "", val password: String = "") {
+    val isPlaylist get() = kind == PLAYLIST
+    /** The first subscription keeps the storage names it had before there were several sources. */
+    val suffix get() = if (id == MAIN) "" else "-$id"
+    val host: String get() = runCatching { java.net.URI(server).host }.getOrNull() ?: server
+    fun toAccount() = SavedAccount(name, server, username, password)
+
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("kind", kind).put("name", name).put("server", server)
+        .put("username", username).put("password", password)
+
+    companion object {
+        const val MAIN = "main"
+        const val XTREAM = "xtream"
+        const val PLAYLIST = "playlist"
+        /** iptv-org's public playlist of free, legally shared channels. */
+        const val FREE_CHANNELS = "https://iptv-org.github.io/iptv/index.m3u"
+
+        fun parse(o: JSONObject) = Source(o.optString("id"), o.optString("kind", XTREAM), o.optString("name"), o.optString("server"),
+            o.optString("username"), o.optString("password"))
+    }
+}
 
 /** Login in encrypted storage (backed by the Android Keystore); favorites and settings in plain preferences. */
 class Storage(context: Context) {
@@ -18,7 +46,7 @@ class Storage(context: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
     private val prefs: SharedPreferences = context.getSharedPreferences("antenna", Context.MODE_PRIVATE)
-    private val lineupFile = File(context.filesDir, "lineup.json")
+    private val filesDir = context.filesDir
     private val stremioDir = File(context.filesDir, "stremio").apply { mkdirs() }
 
     var account: SavedAccount?
@@ -38,13 +66,38 @@ class Storage(context: Context) {
             }.apply()
         }
 
-    var favorites: Set<Int>
-        get() = prefs.getStringSet("favorites", emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()
-        set(v) = prefs.edit().putStringSet("favorites", v.map { it.toString() }.toSet()).apply()
+    /** Every saved source, in encrypted storage (subscriptions include their password). The single account of
+     *  older versions becomes the first one. */
+    var sources: List<Source>
+        get() {
+            val raw = secure.getString("sources", null)
+            if (raw != null) {
+                val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+                return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(Source::parse) }
+            }
+            val acc = account ?: return emptyList()
+            val migrated = listOf(Source(Source.MAIN, Source.XTREAM, acc.name, acc.server, acc.username, acc.password))
+            sources = migrated
+            activeSourceId = Source.MAIN
+            account = null
+            return migrated
+        }
+        set(v) = secure.edit().putString("sources", JSONArray().apply { v.forEach { put(it.toJson()) } }.toString()).apply()
 
-    var recents: List<Int>
-        get() = prefs.getString("recents", "")!!.split(',').mapNotNull { it.toIntOrNull() }
-        set(v) = prefs.edit().putString("recents", v.joinToString(",")).apply()
+    var activeSourceId: String?
+        get() = prefs.getString("activeSource", null)
+        set(v) = prefs.edit().putString("activeSource", v).apply()
+
+    fun favorites(s: Source): Set<Int> = prefs.getStringSet("favorites" + s.suffix, emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()
+    fun setFavorites(s: Source, v: Set<Int>) = prefs.edit().putStringSet("favorites" + s.suffix, v.map { it.toString() }.toSet()).apply()
+
+    fun recents(s: Source): List<Int> = prefs.getString("recents" + s.suffix, "")!!.split(',').mapNotNull { it.toIntOrNull() }
+    fun setRecents(s: Source, v: List<Int>) = prefs.edit().putString("recents" + s.suffix, v.joinToString(",")).apply()
+
+    fun forget(s: Source) {
+        prefs.edit().remove("favorites" + s.suffix).remove("recents" + s.suffix).apply()
+        clearLineup(s)
+    }
 
     var format: String
         get() = prefs.getString("format", "ts")!!
@@ -88,7 +141,8 @@ class Storage(context: Context) {
     fun writeStremio(name: String, text: String) = runCatching { File(stremioDir, name).writeText(text) }
     fun clearStremio() { stremioDir.listFiles()?.forEach { it.delete() } }
 
-    fun loadLineup(): Lineup? = runCatching { lineupFromJson(lineupFile.readText()) }.getOrNull()
-    fun saveLineup(l: Lineup) = runCatching { lineupFile.writeText(l.toJson()) }
-    fun clearLineup() = lineupFile.delete()
+    private fun lineupFile(s: Source) = File(filesDir, "lineup${s.suffix}.json")
+    fun loadLineup(s: Source): Lineup? = runCatching { lineupFromJson(lineupFile(s).readText()) }.getOrNull()
+    fun saveLineup(s: Source, l: Lineup) = runCatching { lineupFile(s).writeText(l.toJson()) }
+    fun clearLineup(s: Source) = lineupFile(s).delete()
 }

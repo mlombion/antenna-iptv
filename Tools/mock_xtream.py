@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 USER, PASS = "antenna-test", "test1234"
-PORT = 8765
+PORT = int(os.environ.get("MOCK_PORT", "8765"))
 # Like many real subscriptions: a second simultaneous stream is refused until the first one closes.
 MAX_CONNECTIONS = int(os.environ.get("MOCK_MAX_CONNECTIONS", "0")) or None
 _active = [0]
@@ -61,6 +61,16 @@ for ci, (cat, names) in enumerate(LINEUP.items(), start=1):
         STREAMS.append({"num": len(STREAMS) + 1, "name": name, "stream_type": "live", "stream_id": sid,
                         "stream_icon": "", "epg_channel_id": "" if "TMC" in name else f"ch{sid}.fr",
                         "added": "1700000000", "category_id": str(ci), "tv_archive": 0, "_cat": cat})
+# MOCK_EXTRA_CHANNELS=6000: a lineup the size of a big subscription, to test the app at scale.
+for i in range(int(os.environ.get("MOCK_EXTRA_CHANNELS", "0"))):
+    ci = len(LINEUP) + 1 + i // 100
+    if i % 100 == 0:
+        CATEGORIES.append({"category_id": str(ci), "category_name": f"EXTRA {ci}", "parent_id": 0})
+        TITLES[f"EXTRA {ci}"] = ["Programme A", "Programme B", "Programme C"]
+    sid += 1
+    STREAMS.append({"num": len(STREAMS) + 1, "name": f"XX| EXTRA CHANNEL {i + 1} HD", "stream_type": "live", "stream_id": sid,
+                    "stream_icon": "", "epg_channel_id": f"ch{sid}.fr", "added": "1700000000", "category_id": str(ci),
+                    "tv_archive": 0, "_cat": f"EXTRA {ci}"})
 STREAMS.append({"num": 999, "name": "FR| BROKEN CHANNEL", "stream_type": "live", "stream_id": 999, "stream_icon": "",
                 "epg_channel_id": "", "category_id": "1", "tv_archive": 0, "_cat": "FR| GENERAL"})
 

@@ -156,6 +156,7 @@ class CastService : Service() {
 
     private fun play(body: JSONObject): Pair<Int, JSONObject> {
         body.optJSONObject("stremio")?.let { return playStremio(it) }
+        body.optJSONObject("direct")?.let { return playDirect(it) }
         val streamId = body.optInt("streamId", -1)
         if (streamId < 0) return 400 to JSONObject().put("error", "Missing channel")
         val account = body.optJSONObject("account")?.let {
@@ -180,6 +181,24 @@ class CastService : Service() {
         val outcome = runBlocking { withContext(Dispatchers.Main) { withTimeoutOrNull(25_000) { listOf(handler.castPlay(streamId, account)) } } }
         val error = if (outcome == null) "The TV took too long to answer." else outcome.first()
         return if (error == null) 200 to JSONObject().put("ok", true) else 409 to JSONObject().put("error", error)
+    }
+
+    private fun playDirect(body: JSONObject): Pair<Int, JSONObject> {
+        val handler = bringUp() ?: return 503 to JSONObject().put("error", "Open Antenna IPTV on the TV, then try again.")
+        val outcome = runBlocking { withContext(Dispatchers.Main) { withTimeoutOrNull(25_000) { listOf(handler.castDirect(body)) } } }
+        val error = if (outcome == null) "The TV took too long to answer." else outcome.first()
+        return if (error == null) 200 to JSONObject().put("ok", true) else 409 to JSONObject().put("error", error)
+    }
+
+    /** Brings the app to the screen and waits for it to be ready to take something to play. */
+    private fun bringUp(): CastHandler? {
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { startActivity(intent) }
+        var handler = CastBridge.handler
+        var waited = 0
+        while (handler == null && waited < 15_000) { Thread.sleep(250); waited += 250; handler = CastBridge.handler }
+        return handler
     }
 
     private fun playStremio(body: JSONObject): Pair<Int, JSONObject> {

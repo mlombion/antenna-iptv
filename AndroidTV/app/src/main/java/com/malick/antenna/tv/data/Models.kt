@@ -31,6 +31,10 @@ data class Channel(
     val iconUrl: String?,
     val categoryId: String,
     val epgId: String?,
+    /** Playlist channels carry their own address (and sometimes the identity their server insists on). */
+    val url: String? = null,
+    val userAgent: String? = null,
+    val referrer: String? = null,
 ) {
     /** Stable tint per channel, same idea as the Apple apps. */
     val hue: Float get() = (name.fold(2166136261L) { h, c -> ((h xor c.code.toLong()) * 16777619L) and 0xFFFFFFFFL } % 360).toFloat()
@@ -121,7 +125,8 @@ internal fun Lineup.toJson(): String = JSONObject().apply {
         channels.forEach {
             put(JSONObject().put("id", it.id).put("num", it.num).put("name", it.name).put("displayName", it.displayName)
                 .put("quality", it.quality ?: JSONObject.NULL).put("icon", it.iconUrl ?: JSONObject.NULL)
-                .put("cat", it.categoryId).put("epg", it.epgId ?: JSONObject.NULL))
+                .put("cat", it.categoryId).put("epg", it.epgId ?: JSONObject.NULL)
+                .put("url", it.url ?: JSONObject.NULL).put("ua", it.userAgent ?: JSONObject.NULL).put("ref", it.referrer ?: JSONObject.NULL))
         }
     })
 }.toString()
@@ -134,7 +139,7 @@ internal fun lineupFromJson(text: String): Lineup? = runCatching {
         .map { LiveCategory(it.getString("id"), it.getString("name")) }
     val chans = o.getJSONArray("channels").let { arr -> List(arr.length()) { arr.getJSONObject(it) } }.map {
         Channel(it.getInt("id"), it.getInt("num"), it.getString("name"), it.getString("displayName"), it.str("quality"),
-            it.str("icon"), it.getString("cat"), it.str("epg"))
+            it.str("icon"), it.getString("cat"), it.str("epg"), it.str("url"), it.str("ua"), it.str("ref"))
     }
     Lineup(AccountInfo(a.getString("status"), a.long("expiry"), a.int("maxConnections"), formats), cats, chans, o.getLong("savedAt"))
 }.getOrNull()

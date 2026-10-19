@@ -137,6 +137,15 @@ class TvLink(context: Context, private val scope: CoroutineScope) {
         return send(device, body) { code -> "The TV didn't accept the channel ($code)." }
     }
 
+    /** Sends a playlist channel as an address the TV plays itself. */
+    suspend fun playDirect(c: com.malick.antenna.tv.data.Channel, device: Device): String? {
+        val direct = JSONObject().put("url", c.url).put("name", c.displayName)
+        c.iconUrl?.let { direct.put("logo", it) }
+        c.userAgent?.let { direct.put("userAgent", it) }
+        c.referrer?.let { direct.put("referrer", it) }
+        return send(device, JSONObject().put("direct", direct)) { code -> if (code == 400) "Update Antenna on the TV to play playlist channels." else "The TV didn't accept the channel ($code)." }
+    }
+
     /** Sends a movie or episode and the source to play; the TV plays the source itself. */
     suspend fun playStremio(body: JSONObject, device: Device): String? =
         send(device, JSONObject().put("stremio", body)) { code ->

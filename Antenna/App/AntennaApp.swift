@@ -7,6 +7,7 @@ struct AntennaApp: App {
     init() {
         // Channel logos are fetched through AsyncImage, which uses the shared cache.
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)
+        FreezeWatch.start()
     }
 
     var body: some Scene {

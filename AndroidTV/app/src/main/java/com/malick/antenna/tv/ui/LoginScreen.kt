@@ -43,6 +43,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.malick.antenna.tv.AppViewModel
 import com.malick.antenna.tv.Phase
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 
 /** Sign in from a phone (scan the QR code) or, if needed, type the details with the remote. */
@@ -79,7 +80,7 @@ fun LoginScreen(vm: AppViewModel) {
 private fun PairingPanel(vm: AppViewModel, onManual: () -> Unit) {
     val target = vm.pairing.qrTarget
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("Sign in with your phone", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text(if (vm.source == null) "Sign in with your phone" else "Add a source with your phone", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         vm.loginError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 15.sp) }
         if (target != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -89,7 +90,7 @@ private fun PairingPanel(vm: AppViewModel, onManual: () -> Unit) {
                     Text("1. Scan this with your phone's camera", fontSize = 16.sp, color = Palette.muted)
                     Text("   or open:", fontSize = 16.sp, color = Palette.muted)
                     Text(vm.pairing.address ?: "", fontSize = 20.sp, fontFamily = FontFamily.Monospace, color = Palette.fg)
-                    Text("2. Enter this code and your provider details", fontSize = 16.sp, color = Palette.muted)
+                    Text("2. Enter this code and your provider details or a playlist link", fontSize = 16.sp, color = Palette.muted)
                     Text(vm.pairing.code, fontSize = 40.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
                         color = Palette.accent, letterSpacing = 8.sp)
                 }
@@ -99,7 +100,15 @@ private fun PairingPanel(vm: AppViewModel, onManual: () -> Unit) {
             Text("This TV isn't connected to Wi-Fi or Ethernet yet.", color = Palette.muted)
         }
         Spacer(Modifier.height(8.dp))
-        Button(onClick = onManual) { Text("Type the details with the remote instead") }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = onManual) { Text("Type the details with the remote instead") }
+            // No subscription needed: iptv-org's free channels in one click.
+            val scope = rememberCoroutineScope()
+            Button(onClick = { vm.viewModelScope.launch { vm.addPlaylist("Free TV (iptv-org)", com.malick.antenna.tv.data.Source.FREE_CHANNELS) } }) {
+                Text("Add free channels (iptv-org)")
+            }
+            if (vm.source != null) Button(onClick = { vm.cancelAddSource() }) { Text("Cancel") }
+        }
     }
 }
 
@@ -124,7 +133,7 @@ private fun ManualForm(vm: AppViewModel, onBack: () -> Unit) {
         OutlinedTextField(pass, { pass = it }, label = { androidx.compose.material3.Text("Password") }, singleLine = true, colors = colors,
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { scope.launch { vm.login(name, server, user, pass) } }) { Text("Connect") }
+            Button(onClick = { vm.viewModelScope.launch { vm.login(name, server, user, pass) } }) { Text("Connect") }
             Button(onClick = onBack) { Text("Use my phone instead") }
         }
     }

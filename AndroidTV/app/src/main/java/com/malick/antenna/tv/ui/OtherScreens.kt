@@ -41,6 +41,7 @@ import com.malick.antenna.tv.AppViewModel
 import com.malick.antenna.tv.data.Channel
 import com.malick.antenna.tv.data.LiveCategory
 import com.malick.antenna.tv.data.Programme
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 
 @Composable
@@ -122,10 +123,12 @@ fun SettingsScreen(vm: AppViewModel) {
         item { Text("Settings", fontSize = 26.sp, fontWeight = FontWeight.SemiBold) }
         item {
             Column(Modifier.clip(RoundedCornerShape(12.dp)).background(Palette.surface).padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(vm.account?.name ?: "", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                Text("${vm.account?.username} · ${vm.account?.server}", color = Palette.muted, fontSize = 13.sp)
+                val src = vm.source
+                Text(src?.name ?: "", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (src?.isPlaylist == true) "Playlist · ${src.host}" else "${src?.username} · ${src?.server}", color = Palette.muted, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
-                Text("${vm.channels.size} channels · ${info?.status ?: "—"}" +
+                Text(if (src?.isPlaylist == true) "${vm.channels.size} channels · ${vm.categories.size} categories"
+                    else "${vm.channels.size} channels · ${info?.status ?: "—"}" +
                     (info?.expiry?.let { " · until " + android.text.format.DateFormat.format("d MMM yyyy", it * 1000) } ?: "") +
                     (info?.maxConnections?.let { " · $it screen" + if (it > 1) "s" else "" } ?: ""), color = Palette.muted, fontSize = 13.sp)
             }
@@ -146,7 +149,34 @@ fun SettingsScreen(vm: AppViewModel) {
                     vm.showToast(if (next == 0) "Rewind off" else "Rewind keeps the last $next minutes")
                 }) { Text(if (vm.storage.rewindMinutes == 0) "Rewind: off" else "Rewind: ${vm.storage.rewindMinutes} min") }
                 Button(onClick = { vm.signOut() }, colors = ButtonDefaults.colors(containerColor = Palette.live.copy(alpha = 0.2f))) {
-                    Text("Sign out")
+                    Text("Remove this source")
+                }
+            }
+        }
+        item {
+            // Other saved sources (subscriptions and playlist links), and adding one.
+            Column(Modifier.padding(top = 10.dp).clip(RoundedCornerShape(12.dp)).background(Palette.surface).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Sources", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("A source is an IPTV subscription or a playlist link (M3U). Each keeps its own channels and favorites.",
+                    color = Palette.muted, fontSize = 13.sp)
+                vm.sources.filter { it.id != vm.source?.id }.forEach { other ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(other.name, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(if (other.isPlaylist) "Playlist · ${other.host}" else "${other.username} · ${other.host}", color = Palette.faint, fontSize = 12.sp)
+                        }
+                        Button(onClick = { vm.switchSource(other) }) { Text("Switch") }
+                        Button(onClick = { vm.removeSource(other) }, colors = ButtonDefaults.colors(containerColor = Palette.live.copy(alpha = 0.2f))) { Text("Remove") }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = { vm.beginAddSource() }) { Text("Add a source") }
+                    if (vm.sources.none { it.server == com.malick.antenna.tv.data.Source.FREE_CHANNELS }) {
+                        Button(onClick = { vm.viewModelScope.launch { vm.addPlaylist("Free TV (iptv-org)", com.malick.antenna.tv.data.Source.FREE_CHANNELS) } }) {
+                            Text("Add free channels (iptv-org)")
+                        }
+                    }
                 }
             }
         }

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.malick.antenna.tv.AppViewModel
 import com.malick.antenna.tv.Phase
+import com.malick.antenna.tv.data.Source
 import androidx.lifecycle.viewModelScope
 import com.malick.antenna.tv.ui.Palette
 import kotlinx.coroutines.launch
@@ -81,17 +82,22 @@ fun PhoneRoot(vm: AppViewModel) {
     }
 }
 
-// ---- Sign-in: the IPTV subscription's details, typed on the phone
+// ---- Adding a source: an IPTV subscription's details, or a playlist link
 
 @Composable
 private fun PhoneLogin(vm: AppViewModel) {
-    var name by rememberSaveable { mutableStateOf(vm.account?.name ?: "") }
-    var server by rememberSaveable { mutableStateOf(vm.account?.server ?: "") }
-    var user by rememberSaveable { mutableStateOf(vm.account?.username ?: "") }
+    var playlistMode by rememberSaveable { mutableStateOf(false) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var server by rememberSaveable { mutableStateOf("") }
+    var user by rememberSaveable { mutableStateOf("") }
     var pass by rememberSaveable { mutableStateOf("") }
+    var link by rememberSaveable { mutableStateOf("") }
     val busy = vm.phase == Phase.Connecting
     // In the view model's scope: this screen may leave while it connects.
-    fun submit() { if (!busy) vm.viewModelScope.launch { vm.login(name, server, user, pass) } }
+    fun submit() {
+        if (busy) return
+        vm.viewModelScope.launch { if (playlistMode) vm.addPlaylist(name, link) else vm.login(name, server, user, pass) }
+    }
 
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
@@ -99,30 +105,45 @@ private fun PhoneLogin(vm: AppViewModel) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(AIcons.LiveTv, null, tint = Palette.accent, modifier = Modifier.size(30.dp))
-            Text("Antenna", fontSize = 30.sp, fontWeight = FontWeight.Black)
+            Text(if (vm.source == null) "Antenna" else "Add a source", fontSize = 30.sp, fontWeight = FontWeight.Black)
         }
-        Text("Sign in with the details your IPTV provider gave you (Xtream Codes). They stay on this phone, in encrypted storage.",
-            color = Palette.muted, fontSize = 14.5.sp)
-        Spacer(Modifier.height(4.dp))
-        OutlinedTextField(server, { server = it }, label = { Text("Server URL") }, placeholder = { Text("http://example.com:8080") },
-            singleLine = true, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false))
-        OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false))
-        OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next))
-        OutlinedTextField(name, { name = it }, label = { Text("Name (optional)") }, placeholder = { Text("My IPTV") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("IPTV subscription", !playlistMode) { playlistMode = false }
+            Pill("Playlist link (M3U)", playlistMode) { playlistMode = true }
+        }
+        if (!playlistMode) {
+            Text("The details your IPTV provider gave you (Xtream Codes). They stay on this phone, in encrypted storage.",
+                color = Palette.muted, fontSize = 14.5.sp)
+            OutlinedTextField(server, { server = it }, label = { Text("Server URL") }, placeholder = { Text("http://example.com:8080") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false))
+            OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false))
+            OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next))
+        } else {
+            Text("Paste the link of an M3U playlist: free channels, or your provider's m3u link. Switch between sources in Settings.",
+                color = Palette.muted, fontSize = 14.5.sp)
+            OutlinedTextField(link, { link = it }, label = { Text("Playlist link") }, placeholder = { Text("https://example.com/playlist.m3u") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false))
+            TextButton(onClick = { link = Source.FREE_CHANNELS; if (name.isBlank()) name = "Free TV (iptv-org)" }, enabled = !busy) {
+                Text("Use iptv-org's free channels", color = Palette.accent)
+            }
+        }
+        OutlinedTextField(name, { name = it }, label = { Text("Name (optional)") }, placeholder = { Text(if (playlistMode) "Free TV" else "My IPTV") },
+            singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { submit() }))
         if (!busy) vm.loginError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 14.sp) }
-        Button(onClick = { submit() }, modifier = Modifier.fillMaxWidth().height(50.dp),
-            enabled = !busy && server.isNotBlank() && user.isNotBlank() && pass.isNotBlank()) {
+        val ready = if (playlistMode) link.isNotBlank() else server.isNotBlank() && user.isNotBlank() && pass.isNotBlank()
+        Button(onClick = { submit() }, modifier = Modifier.fillMaxWidth().height(50.dp), enabled = !busy && ready) {
             if (busy) {
                 CircularProgressIndicator(color = Palette.fg, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                 Text(vm.connectStep ?: "Connecting", modifier = Modifier.padding(start = 10.dp))
-            } else Text("Sign in", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            } else Text(if (playlistMode) "Add playlist" else "Sign in", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
+        if (vm.source != null && !busy) TextButton(onClick = { vm.cancelAddSource() }, modifier = Modifier.fillMaxWidth()) { Text("Cancel", color = Palette.muted) }
     }
 }
 

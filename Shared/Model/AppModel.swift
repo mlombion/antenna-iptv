@@ -136,6 +136,9 @@ final class AppModel {
             return
         }
         if await activate(active) { applyStartSection() } else { phase = .signedOut }
+        #if DEBUG && os(macOS)
+        DevTour.runIfRequested(self)
+        #endif
     }
 
     private func applyStartSection() {
@@ -170,10 +173,13 @@ final class AppModel {
             client = nil
         }
         show(src)
+        AppLog.write("sources: showing \(src.kind.rawValue) source (\(src.host))")
         if persist, let cached = LineupCache.load(src) {
             apply(cached)
             phase = .ready
-            Task { await refresh(silent: true) }
+            AppLog.write("sources: \(cached.channels.count) saved channels shown")
+            // Switching back and forth shouldn't download the whole list each time.
+            if Date().timeIntervalSince(cached.savedAt) > 30 * 60 { Task { await refresh(silent: true) } }
             return true
         }
         phase = .connecting
@@ -207,6 +213,7 @@ final class AppModel {
     func switchSource(to src: IPTVSource) {
         guard src.id != source?.id else { return }
         let previous = source
+        AppLog.write("sources: switching (playing: \(playing != nil), movie: \(movie != nil), pip: \(isPiP))")
         stopPlaying()
         loginError = nil
         Task {
@@ -882,7 +889,8 @@ final class AppModel {
         let d = UserDefaults.standard
         guard let s = d.string(forKey: "AntennaDevServer"), let u = d.string(forKey: "AntennaDevUser"),
               let p = d.string(forKey: "AntennaDevPass") else { return false }
-        persist = false
+        // -AntennaDevPersist YES (with -AntennaDevDataDir and a separate bundle id) saves like the real app.
+        persist = d.bool(forKey: "AntennaDevPersist")
         favorites = []
         recents = []
         await login(name: "Test server", server: s, username: u, password: p)

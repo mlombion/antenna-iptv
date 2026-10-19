@@ -13,6 +13,8 @@ interface CastHandler {
     fun command(action: String, args: JSONObject)
     /** A movie or episode from the phone's Stremio add-ons. Null on success, or a short reason. */
     suspend fun castStremio(body: JSONObject): String?
+    /** A playlist channel: an address to play as it is. */
+    suspend fun castDirect(body: JSONObject): String?
 }
 
 object CastBridge {

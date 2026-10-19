@@ -36,7 +36,7 @@ class PhoneModel(private val vm: AppViewModel, app: Application, private val sco
         // Free the subscription's connection before the TV asks for it.
         vm.stopPlaying()
         scope.launch {
-            val error = tv.playChannel(c.id, accountJson(), device)
+            val error = if (c.url != null) tv.playDirect(c, device) else tv.playChannel(c.id, accountJson(), device)
             vm.showToast(error ?: "Playing ${c.displayName} on ${device.displayName}")
         }
     }

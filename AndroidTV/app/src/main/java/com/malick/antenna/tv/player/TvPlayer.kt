@@ -69,6 +69,8 @@ class TvPlayer(private val context: Context) {
     private val scope = CoroutineScope(Dispatchers.Main)
     private var url: String? = null
     private var fallbackUrl: String? = null
+    private var userAgent: String? = null
+    private var referrer: String? = null
     private var triedFallback = false
     private var hasPlayed = false
     private var reconnects = 0
@@ -127,7 +129,12 @@ class TvPlayer(private val context: Context) {
         isSwitching = true
     }
 
-    fun load(url: String, fallback: String?, bufferMs: Int, rewindMinutes: Int) {
+    /** [userAgent] and [referrer]: some playlist channels only answer a browser-like identity or a given page. */
+    fun load(url: String, fallback: String?, bufferMs: Int, rewindMinutes: Int, userAgent: String? = null, referrer: String? = null) {
+        httpFactory.setUserAgent(userAgent ?: XtreamClient.USER_AGENT)
+        httpFactory.setDefaultRequestProperties(referrer?.let { mapOf("Referer" to it) } ?: emptyMap())
+        this.userAgent = userAgent
+        this.referrer = referrer
         stopRecorder()
         this.url = url
         fallbackUrl = fallback
@@ -151,7 +158,7 @@ class TvPlayer(private val context: Context) {
     fun retry() {
         reconnects = 0
         val u = url ?: return
-        load(u, fallbackUrl, 3000, rewindMinutes)
+        load(u, fallbackUrl, 3000, rewindMinutes, userAgent, referrer)
     }
 
     /** With the recording, pause holds the picture and resumes where you stopped. Without it, resume jumps to live. */

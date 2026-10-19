@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.malick.antenna.tv.AppViewModel
 import com.malick.antenna.tv.BuildConfig
 import com.malick.antenna.tv.ui.Palette
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 
 @Composable
@@ -52,10 +53,12 @@ fun PhoneSettings(vm: AppViewModel) {
     LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { Text("Settings", fontSize = 28.sp, fontWeight = FontWeight.Black) }
         item {
-            Card("IPTV subscription") {
-                Text(vm.account?.name.orEmpty(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text("${vm.account?.username} · ${vm.account?.server}", color = Palette.muted, fontSize = 13.sp)
-                Text("${vm.channels.size} channels · ${info?.status ?: "—"}" +
+            Card("Source") {
+                val src = vm.source
+                Text(src?.name.orEmpty(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (src?.isPlaylist == true) "Playlist · ${src.host}" else "${src?.username} · ${src?.server}", color = Palette.muted, fontSize = 13.sp)
+                Text(if (src?.isPlaylist == true) "${vm.channels.size} channels · ${vm.categories.size} categories"
+                    else "${vm.channels.size} channels · ${info?.status ?: "—"}" +
                     (info?.expiry?.let { " · until " + android.text.format.DateFormat.format("d MMM yyyy", it * 1000) } ?: "") +
                     (info?.maxConnections?.let { " · $it screen" + if (it > 1) "s" else "" } ?: ""), color = Palette.muted, fontSize = 13.sp)
                 Divider()
@@ -73,7 +76,29 @@ fun PhoneSettings(vm: AppViewModel) {
                     }
                 }
                 Divider()
-                Action("Sign out", destructive = true) { vm.signOut() }
+                Action("Remove this source", destructive = true) { vm.signOut() }
+            }
+        }
+        item {
+            Card("Other sources") {
+                vm.sources.filter { it.id != vm.source?.id }.forEach { other ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).clickable { vm.switchSource(other) }.padding(vertical = 4.dp)) {
+                            Text(other.name, fontSize = 15.sp)
+                            Text(if (other.isPlaylist) "Playlist · ${other.host}" else "${other.username} · ${other.host}", color = Palette.faint, fontSize = 12.sp)
+                        }
+                        Text("Switch", color = Palette.accent, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { vm.switchSource(other) }.padding(8.dp))
+                        Text("Remove", color = Color(0xFFFF8A80), modifier = Modifier.clickable { vm.removeSource(other) }.padding(8.dp))
+                    }
+                    Divider()
+                }
+                Action("Add a source") { vm.beginAddSource() }
+                if (vm.sources.none { it.server == com.malick.antenna.tv.data.Source.FREE_CHANNELS }) {
+                    Divider()
+                    Action("Add free channels (iptv-org)") { vm.viewModelScope.launch { vm.addPlaylist("Free TV (iptv-org)", com.malick.antenna.tv.data.Source.FREE_CHANNELS) } }
+                }
+                Text("A source is an IPTV subscription or a playlist link (M3U). Each keeps its own channels and favorites.",
+                    color = Palette.faint, fontSize = 12.5.sp)
             }
         }
         item {

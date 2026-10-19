@@ -77,6 +77,81 @@ enum DevTour {
                 FileManager.default.createFile(atPath: "\(dir)/done", contents: nil)
                 return
             }
+            if UserDefaults.standard.string(forKey: "AntennaDevTourMode") == "perf", let folder = UserDefaults.standard.string(forKey: "AntennaDevPerfDir") {
+                // How long the saved files take to read (copies, never the real ones).
+                var lines: [String] = []
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".json") {
+                    let t0 = Date()
+                    let data = (try? Data(contentsOf: URL(fileURLWithPath: "\(folder)/\(name)"))) ?? Data()
+                    let t1 = Date()
+                    let ok: String
+                    if name.hasPrefix("guide") { ok = (try? JSONDecoder().decode(GuideIndex.self, from: data)).map { "\($0.programmes.count) channels" } ?? "fail" }
+                    else { ok = (try? JSONDecoder().decode(Lineup.self, from: data)).map { "\($0.channels.count) channels" } ?? "fail" }
+                    lines.append("\(name) \(data.count / 1024) KB read \(Int(t1.timeIntervalSince(t0) * 1000)) ms, decode \(Int(Date().timeIntervalSince(t1) * 1000)) ms → \(ok)")
+                }
+                note("perf", lines.joined(separator: "\n"))
+                FileManager.default.createFile(atPath: "\(dir)/done", contents: nil)
+                return
+            }
+            if UserDefaults.standard.string(forKey: "AntennaDevTourMode") == "stall" {
+                // A channel that never answers, then stop / zap / switch: none of these may freeze the app.
+                Task { @MainActor in
+                    while true {
+                        try? "\(Date().timeIntervalSince1970)".write(toFile: "\(dir)/heartbeat", atomically: true, encoding: .utf8)
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
+                }
+                var lines: [String] = []
+                func step(_ name: String, _ action: () -> Void) async {
+                    let t0 = Date(); action()
+                    lines.append("\(name) blocked \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+                    try? lines.joined(separator: "\n").write(toFile: "\(dir)/steps.txt", atomically: true, encoding: .utf8)
+                    try? await Task.sleep(for: .seconds(3))
+                }
+                let stalled = model.channels.filter { $0.displayName.hasPrefix("Stalled") }
+                if let a = stalled.first, let b = stalled.last {
+                    await step("play stalled hls") { model.play(a, in: stalled) }
+                    await step("zap to stalled ts") { model.play(b, in: stalled) }
+                    await step("stop") { model.stopPlaying() }
+                    await step("play stalled again") { model.play(a, in: stalled) }
+                    if let other = model.sources.first(where: { $0.id != model.source?.id }) {
+                        await step("switch source while stalled") { model.switchSource(to: other) }
+                        await step("switch back") { if let back = model.sources.first(where: { $0.id != model.source?.id }) { model.switchSource(to: back) } }
+                    }
+                }
+                try? lines.joined(separator: "\n").write(toFile: "\(dir)/steps.txt", atomically: true, encoding: .utf8)
+                FileManager.default.createFile(atPath: "\(dir)/done", contents: nil)
+                return
+            }
+            if UserDefaults.standard.string(forKey: "AntennaDevTourMode") == "switch" {
+                // Back and forth between the sources through every screen; a heartbeat file shows if the app ever stops responding.
+                Task { @MainActor in
+                    while true {
+                        try? "\(Date().timeIntervalSince1970)".write(toFile: "\(dir)/heartbeat", atomically: true, encoding: .utf8)
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
+                }
+                var lines: [String] = []
+                for round in 1...3 {
+                    for (name, section) in [("live", AppSection.live), ("guide", .guide), ("home", .home), ("favorites", .favorites)] {
+                        let t0 = Date()
+                        model.go(section)
+                        try? await Task.sleep(for: .seconds(1.5))
+                        lines.append("r\(round) \(model.source?.name ?? "-") \(name) \(String(format: "%.1f", Date().timeIntervalSince(t0)))s")
+                        try? lines.joined(separator: "\n").write(toFile: "\(dir)/steps.txt", atomically: true, encoding: .utf8)
+                    }
+                    if let ch = model.visibleChannels.first { model.play(ch); try? await Task.sleep(for: .seconds(3)) }
+                    if let other = model.sources.first(where: { $0.id != model.source?.id }) {
+                        let t0 = Date()
+                        model.switchSource(to: other)
+                        try? await Task.sleep(for: .seconds(4))
+                        lines.append("r\(round) switched to \(model.source?.name ?? "-") \(String(format: "%.1f", Date().timeIntervalSince(t0)))s phase=\(model.phase)")
+                    }
+                }
+                try? lines.joined(separator: "\n").write(toFile: "\(dir)/steps.txt", atomically: true, encoding: .utf8)
+                FileManager.default.createFile(atPath: "\(dir)/done", contents: nil)
+                return
+            }
             if UserDefaults.standard.string(forKey: "AntennaDevTourMode") == "sources" {
                 // Started with -AntennaDevPlaylist: the playlist is showing, the test subscription is the other source.
                 note("s0-sources", model.sources.map { "\($0.kind.rawValue) \($0.name) \($0.server)" }.joined(separator: "\n")

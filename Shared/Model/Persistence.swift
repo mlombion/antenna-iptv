@@ -103,8 +103,12 @@ enum SourceStore {
 
 enum LineupCache {
     static var directory: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        var dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "Antenna", directoryHint: .isDirectory)
+        #if DEBUG
+        // Test runs that save like the real app (-AntennaDevPersist) keep their files apart.
+        if let test = UserDefaults.standard.string(forKey: "AntennaDevDataDir") { dir = URL(fileURLWithPath: test, isDirectory: true) }
+        #endif
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
