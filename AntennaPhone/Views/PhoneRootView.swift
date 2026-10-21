@@ -76,10 +76,17 @@ private struct PhoneTabs: View {
         }
         // Sits just above the floating tab bar, like a music mini-player.
         .overlay(alignment: .bottom) { CastingBar().padding(.bottom, 66) }
-        .onAppear { model.cast.startBrowsing() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.player.returnFromAutomaticPiP() }
+        // Picks the TV back up (and what it's playing) when the app starts or comes back after a while.
+        .onAppear { model.cast.resume() }
+        .onChange(of: scenePhase) { old, phase in
+            guard phase == .active else { return }
+            model.player.returnFromAutomaticPiP()
+            if old == .background {
+                model.cast.resume()
+                model.pointer.resume()
+            }
         }
+        .onChange(of: model.cast.status?.playing?.streamId) { _, _ in model.adoptCastingChannel() }
     }
 }
 

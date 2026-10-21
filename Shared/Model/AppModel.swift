@@ -791,6 +791,15 @@ final class AppModel {
         }
     }
 
+    /// Follows the channel the TV says it plays (picked up after the app was away, or changed on the TV itself):
+    /// finds it in this device's list, for its logo and channel up/down.
+    func adoptCastingChannel() {
+        guard cast.active != nil, let p = cast.status?.playing, castingChannel?.id != p.streamId,
+              let ch = byID[p.streamId] ?? channels.first(where: { $0.displayName == p.name }) else { return }
+        castingChannel = ch
+        if castingChannel != nil, zapList.isEmpty { zapList = channels(in: LiveCategory.allID) }
+    }
+
     /// Channel up/down on the TV, through this device's channel list.
     func castZap(_ delta: Int) {
         guard let tv = cast.active, let current = castingChannel, !zapList.isEmpty else { return }

@@ -79,6 +79,10 @@ final class CastManager {
     private(set) var status: Status?
     private(set) var isSending = false
 
+    /// The TV this device last controlled, so it can pick up where it left off after the app was away.
+    @ObservationIgnored private(set) var lastTV: String? = UserDefaults.standard.string(forKey: "lastTV")
+    @ObservationIgnored private var wantsRejoin = false
+    @ObservationIgnored private var failedPolls = 0
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var baseURL: URL?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -102,7 +106,14 @@ final class CastManager {
             // Test runs only see the test TV (-AntennaDevTVFilter Emulator), never the real ones at home.
             if let only = UserDefaults.standard.string(forKey: "AntennaDevTVFilter") { found = found.filter { $0.name.contains(only) } }
             #endif
-            Task { @MainActor in self?.devices = found }
+            Task { @MainActor in
+                guard let self else { return }
+                self.devices = found
+                if self.wantsRejoin, let tv = found.first(where: { $0.name == self.lastTV }) {
+                    self.wantsRejoin = false
+                    await self.rejoin(tv)
+                }
+            }
         }
         b.stateUpdateHandler = { [weak self] state in
             Task { @MainActor in
@@ -136,8 +147,7 @@ final class CastManager {
             let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
             throw CastError(message: message ?? "The TV didn't accept the channel (\(code)).")
         }
-        active = device
-        startPolling()
+        attach(device)
     }
 
     /// Sends a playlist channel (an address the TV plays itself, from a free M3U playlist for example).
@@ -156,8 +166,7 @@ final class CastManager {
             // Older TV apps only know subscription channels.
             throw CastError(message: code == 400 && message == "Missing channel" ? "Update Antenna on the TV to play playlist channels." : message ?? "The TV didn't accept the channel (\(code)).")
         }
-        active = device
-        startPolling()
+        attach(device)
     }
 
     /// Sends a movie or episode (and the source to play) to `device`.
@@ -171,7 +180,57 @@ final class CastManager {
             let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
             throw CastError(message: message ?? (code == 404 ? "Update Antenna on the TV to play movies and series." : "The TV didn't accept it (\(code))."))
         }
+        attach(device)
+    }
+
+    /// For when the app comes back (or starts again): looks for the TVs afresh, and picks up the TV it was
+    /// controlling, or the last one, if that one is playing something. Nothing is sent to the TV.
+    func resume() {
+        // A browser left over from before the app was suspended may have stopped seeing anything.
+        stopBrowsing()
+        startBrowsing()
+        if let tv = active {
+            // The TV may have a new address after a while (or a restart).
+            baseURL = nil
+            Task {
+                if (try? await resolve(tv)) != nil { startPolling() }
+            }
+        } else if lastTV != nil {
+            AppLog.write("cast: looking for \(lastTV ?? "") again")
+            wantsRejoin = true
+            if let tv = devices.first(where: { $0.name == lastTV }) {
+                wantsRejoin = false
+                Task { await rejoin(tv) }
+            }
+        }
+    }
+
+    /// Follows `device` without sending it anything, when it's playing something: the casting bar and remote
+    /// then show what's on it. Returns whether it's now the active TV.
+    @discardableResult
+    func rejoin(_ device: Device) async -> Bool {
+        if active == device { return true }
+        guard active == nil else { return false }
+        guard let base = try? await resolve(device) else {
+            AppLog.write("cast: couldn't reach \(device.displayName)")
+            return false
+        }
+        guard let (data, _) = try? await session.data(from: base.appending(path: "status")),
+              let s = try? JSONDecoder().decode(Status.self, from: data) else { return false }
+        AppLog.write("cast: \(device.displayName) is \(s.state)\(s.playing.map { " · \($0.name)" } ?? "")")
+        guard active == nil, s.vod != nil || (s.playing != nil && s.state != "idle") else {
+            if active == nil { baseURL = nil }
+            return false
+        }
+        status = s
+        attach(device)
+        return true
+    }
+
+    private func attach(_ device: Device) {
         active = device
+        lastTV = device.name
+        UserDefaults.standard.set(device.name, forKey: "lastTV")
         startPolling()
     }
 
@@ -227,9 +286,19 @@ final class CastManager {
     }
 
     func refreshStatus() async {
+        if baseURL == nil, let tv = active { _ = try? await resolve(tv) }
         guard let baseURL else { return }
         guard let (data, _) = try? await session.data(from: baseURL.appending(path: "status")),
-              let s = try? JSONDecoder().decode(Status.self, from: data) else { return }
+              let s = try? JSONDecoder().decode(Status.self, from: data) else {
+            // Unreachable for a while: the TV may have a new address, so look it up again.
+            failedPolls += 1
+            if failedPolls >= 3, active != nil {
+                failedPolls = 0
+                self.baseURL = nil
+            }
+            return
+        }
+        failedPolls = 0
         if s != status { status = s }
     }
 

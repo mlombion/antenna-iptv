@@ -44,9 +44,37 @@ class PointerLink(private val scope: CoroutineScope) {
     private var scrollX = 0f
     private var scrollY = 0f
 
+    /** Tries left to get a dropped line back before giving up. */
+    private var retries = 0
+    /** Whether this TV's line worked at some point, so a failure means it dropped (not that the remote is off). */
+    private var wasConnected = false
+
     fun connect(to: TvLink.Device) {
         if (device == to && (state == State.Connected || state == State.Connecting)) return
         disconnect()
+        retries = 4
+        wasConnected = false
+        open(to)
+    }
+
+    /** Gets the line back after the app was away, when it was (or was trying to be) connected. */
+    fun resume(devices: List<TvLink.Device>) {
+        val d = device ?: return
+        if (state == State.Idle) return
+        closeSocket()
+        retries = 4
+        // The TV may have a new address by now.
+        open(devices.firstOrNull { it.name == d.name } ?: d)
+    }
+
+    private fun closeSocket() {
+        writer?.cancel()
+        socket?.let { s -> scope.launch(Dispatchers.IO) { runCatching { s.close() } } }
+        socket = null
+        arrowMode = false
+    }
+
+    private fun open(to: TvLink.Device) {
         device = to
         state = State.Connecting
         scope.launch {
@@ -56,6 +84,7 @@ class PointerLink(private val scope: CoroutineScope) {
                 }.getOrNull()
             }
             if (device != to) { s?.let { runCatching { it.close() } }; return@launch }
+            if (s == null && wasConnected) { retry(to); return@launch }
             if (s == null) {
                 state = State.Failed("The phone remote is off on this TV. On the TV, open Antenna → Settings → Phone remote, " +
                     "or Settings → Accessibility → Antenna phone remote, and turn it on.")
@@ -63,6 +92,8 @@ class PointerLink(private val scope: CoroutineScope) {
             }
             socket = s
             state = State.Connected
+            retries = 4
+            wasConnected = true
             synchronized(lock) { queue.clear(); queue += "show" }
             startWriter(s)
             startReader(s)
@@ -100,7 +131,23 @@ class PointerLink(private val scope: CoroutineScope) {
         socket = null
         writer?.cancel()
         arrowMode = false
-        state = State.Failed("Lost the connection to the TV.")
+        device?.let { retry(it) }
+    }
+
+    /** The line went quiet (the phone slept, the Wi-Fi blinked, the TV restarted its service): try again by itself. */
+    private fun retry(to: TvLink.Device) {
+        if (retries <= 0) {
+            state = State.Failed("Lost the connection to the TV. Make sure it's on and on the same Wi-Fi.")
+            return
+        }
+        // 1, 2, 4 then 8 seconds apart.
+        val wait = 1000L shl (4 - retries)
+        retries--
+        state = State.Connecting
+        scope.launch {
+            delay(wait)
+            if (device == to && socket == null) open(to)
+        }
     }
 
     fun disconnect() {

@@ -99,7 +99,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (!isTv) vm.phone.tv.foreground = true
+        if (!isTv) {
+            // Picks the TV back up (and what it's playing), and the remote's line, after the app was away.
+            vm.phone.tv.resume()
+            vm.phone.pointer.resume(vm.phone.tv.devices)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

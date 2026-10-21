@@ -22,11 +22,23 @@ final class PointerClient {
     @ObservationIgnored private var pendingMove = CGPoint.zero
     @ObservationIgnored private var pendingScroll = CGPoint.zero
     @ObservationIgnored private var flushTask: Task<Void, Never>?
+    @ObservationIgnored private weak var cast: CastManager?
+    /// Tries left to get a dropped line back before giving up.
+    @ObservationIgnored private var retries = 0
+    /// Whether this TV's line worked at some point, so a failure means it dropped (not that the remote is off).
+    @ObservationIgnored private var wasConnected = false
 
     func connect(to device: CastManager.Device, using cast: CastManager) {
         if self.device == device, state == .connected || state == .connecting { return }
         disconnect()
         self.device = device
+        self.cast = cast
+        retries = 4
+        wasConnected = false
+        open(device, using: cast)
+    }
+
+    private func open(_ device: CastManager.Device, using cast: CastManager) {
         state = .connecting
         Task {
             do {
@@ -34,7 +46,8 @@ final class PointerClient {
                 guard self.device == device else { return }
                 open(host: host)
             } catch {
-                state = .failed((error as? LocalizedError)?.errorDescription ?? "Couldn't reach the TV.")
+                guard self.device == device else { return }
+                if wasConnected { dropped() } else { state = .failed((error as? LocalizedError)?.errorDescription ?? "Couldn't reach the TV.") }
             }
         }
     }
@@ -51,8 +64,12 @@ final class PointerClient {
                 switch st {
                 case .ready:
                     self.state = .connected
+                    self.retries = 4
+                    self.wasConnected = true
                     self.send("show")
                     self.receive(on: c, buffer: Data())
+                case .failed where self.wasConnected, .waiting where self.wasConnected:
+                    self.dropped()
                 case .failed, .waiting:
                     self.state = .failed("The phone remote is off on this TV. On the TV, open Antenna → Settings → Phone remote, or Settings → Accessibility → Antenna phone remote, and turn it on.")
                     c.cancel()
@@ -83,9 +100,40 @@ final class PointerClient {
                     buf.removeSubrange(buf.startIndex...nl)
                     if line.hasPrefix("mode ") { self.arrowMode = line == "mode arrows" }
                 }
-                if !done && error == nil { self.receive(on: c, buffer: buf) }
+                if !done && error == nil { self.receive(on: c, buffer: buf) } else if self.state == .connected { self.dropped() }
             }
         }
+    }
+
+    /// The line went quiet (the phone slept, the Wi-Fi blinked, the TV restarted its service): get it back
+    /// by itself, looking the TV's address up again.
+    private func dropped() {
+        flushTask?.cancel()
+        connection?.cancel()
+        connection = nil
+        guard let device, let cast, retries > 0 else {
+            state = .failed("Lost the connection to the TV. Make sure it's on and on the same Wi-Fi.")
+            return
+        }
+        // 1, 2, 4 then 8 seconds apart.
+        let wait = 1 << (4 - retries)
+        retries -= 1
+        state = .connecting
+        Task {
+            try? await Task.sleep(for: .seconds(wait))
+            guard self.device == device, self.connection == nil else { return }
+            open(device, using: cast)
+        }
+    }
+
+    /// Gets the line back after the app was away, when it was (or was trying to be) connected.
+    func resume() {
+        guard let device, let cast, state != .idle else { return }
+        flushTask?.cancel()
+        connection?.cancel()
+        connection = nil
+        retries = 4
+        open(device, using: cast)
     }
 
     func disconnect() {

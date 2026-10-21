@@ -65,6 +65,11 @@ class TvLink(context: Context, private val scope: CoroutineScope) {
     /** Polling stops while the app is in the background. */
     var foreground = true
 
+    private val prefs = context.getSharedPreferences("tvlink", Context.MODE_PRIVATE)
+    /** The TV this phone last controlled, so it can pick up where it left off after the app was away. */
+    var lastTv: String? = prefs.getString("lastTv", null); private set
+    private var wantsRejoin = false
+
     private val nsd = context.getSystemService(NsdManager::class.java)
     private var discovery: NsdManager.DiscoveryListener? = null
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
@@ -120,6 +125,10 @@ class TvLink(context: Context, private val scope: CoroutineScope) {
                             val d = Device(s.serviceName, host.substringBefore('%'), s.port)
                             devices = (devices.filterNot { it.name == d.name } + d).sortedBy { it.displayName.lowercase() }
                             if (active?.name == d.name) active = d
+                            if (wantsRejoin && active == null && d.name == lastTv) {
+                                wantsRejoin = false
+                                launch { rejoin(d) }
+                            }
                         }
                         resolveNext()
                     }
@@ -157,8 +166,7 @@ class TvLink(context: Context, private val scope: CoroutineScope) {
         try {
             val (code, json) = post(device, "play", body) ?: return "Couldn't reach the TV. Make sure it's on and on the same Wi-Fi."
             if (code !in 200..299) return json?.optString("error")?.ifEmpty { null } ?: fallback(code)
-            active = device
-            startPolling()
+            attach(device)
             return null
         } finally {
             isSending = false
@@ -187,8 +195,47 @@ class TvLink(context: Context, private val scope: CoroutineScope) {
     /** Starts following a TV's status without sending anything (the remote's now-playing card). */
     fun watch(device: Device) {
         if (active?.name == device.name) return
-        active = device
         status = null
+        attach(device)
+    }
+
+    /**
+     * For when the app comes back (or starts again): looks for the TVs afresh, and picks up the TV it was
+     * controlling, or the last one, if that one is playing something. Nothing is sent to the TV.
+     */
+    fun resume() {
+        foreground = true
+        // Discovery left over from before may have stopped seeing anything; the TV may also have a new address.
+        stopBrowsing()
+        startBrowsing()
+        if (active != null) {
+            scope.launch { refreshStatus() }
+        } else if (lastTv != null) {
+            val known = devices.firstOrNull { it.name == lastTv }
+            if (known != null) scope.launch { rejoin(known) } else wantsRejoin = true
+        }
+    }
+
+    /** Follows `device` without sending it anything, when it's playing something. */
+    private suspend fun rejoin(device: Device) {
+        if (active != null) return
+        val json = withContext(Dispatchers.IO) {
+            runCatching {
+                http.newCall(Request.Builder().url("http://${device.host}:${device.port}/status").build()).execute().use { r ->
+                    JSONObject(r.body?.string().orEmpty())
+                }
+            }.getOrNull()
+        } ?: return
+        val s = parseStatus(json)
+        if (active != null || !s.isPlaying) return
+        status = s
+        attach(device)
+    }
+
+    private fun attach(device: Device) {
+        active = device
+        lastTv = device.name
+        prefs.edit().putString("lastTv", device.name).apply()
         startPolling()
     }
 

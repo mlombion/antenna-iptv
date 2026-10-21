@@ -106,7 +106,8 @@ fun PhoneRemote(vm: AppViewModel) {
 
     fun reconnect() {
         val devices = tv.devices
-        val target = pointer.device?.let { d -> devices.firstOrNull { it.name == d.name } } ?: tv.active ?: devices.firstOrNull() ?: return
+        val target = pointer.device?.let { d -> devices.firstOrNull { it.name == d.name } } ?: tv.active
+            ?: devices.firstOrNull { it.name == tv.lastTv } ?: devices.firstOrNull() ?: return
         pointer.disconnect()
         pointer.connect(target)
     }

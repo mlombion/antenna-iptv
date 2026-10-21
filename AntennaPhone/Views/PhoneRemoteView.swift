@@ -71,11 +71,16 @@ struct PhoneRemoteView: View {
         .preferredColorScheme(.dark)
         .onAppear { model.cast.startBrowsing(); reconnect() }
         .onChange(of: model.cast.devices) { _, _ in if pointer.device == nil { reconnect() } }
+        // Once the remote reaches a TV, show what it's playing in the casting bar too.
+        .onChange(of: pointer.state) { _, state in
+            if state == .connected, let tv = pointer.device { Task { await model.cast.rejoin(tv) } }
+        }
     }
 
     private func reconnect() {
         let devices = model.cast.devices
-        guard let tv = pointer.device.flatMap({ d in devices.first { $0 == d } }) ?? model.cast.active ?? devices.first else { return }
+        guard let tv = pointer.device.flatMap({ d in devices.first { $0 == d } }) ?? model.cast.active
+                ?? devices.first(where: { $0.name == model.cast.lastTV }) ?? devices.first else { return }
         pointer.disconnect()
         pointer.connect(to: tv, using: model.cast)
     }
