@@ -43,6 +43,8 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.malick.antenna.tv.AppViewModel
 import com.malick.antenna.tv.StremioModel
+import com.malick.antenna.tv.data.stremio.SourceInfo
+import com.malick.antenna.tv.data.stremio.SourceSort
 import com.malick.antenna.tv.data.stremio.Stream
 import com.malick.antenna.tv.data.stremio.Video
 import kotlinx.coroutines.delay
@@ -196,7 +198,8 @@ private fun EpisodeRow(s: StremioModel, d: StremioModel.Detail, v: Video, isCurr
 private fun SourcesPanel(s: StremioModel, d: StremioModel.Detail) {
     val video = d.sourcesFor
     val entries = d.sources.toList()
-    val loaded = entries.mapNotNull { (url, st) -> (st as? StremioModel.SourcesState.Loaded)?.let { url to it.streams } }
+    val all = s.allSources(d)
+    val shown = s.visibleSources(d)
     val pending = d.sourcesPending
     val first = remember(d.sourcesVideoId) { FocusRequester() }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -206,21 +209,30 @@ private fun SourcesPanel(s: StremioModel, d: StremioModel.Detail) {
             Text(when {
                 d.sourcesVideoId == null -> "Looking…"
                 pending > 0 -> "$pending add-on${if (pending == 1) "" else "s"} still looking…"
-                loaded.isEmpty() && entries.isNotEmpty() -> ""
-                else -> "${loaded.sumOf { it.second.size }} found"
+                all.isEmpty() -> ""
+                shown.size < all.size -> "${shown.size} of ${all.size} shown"
+                else -> "${all.size} found"
             }, fontSize = 13.sp, color = Palette.faint)
         }
+        if (all.isNotEmpty()) SourceFilters(s, all)
         if (entries.isEmpty() && d.sourcesVideoId != null) {
             Text("None of your add-ons provide sources for this.", color = Palette.muted)
-        } else if (pending == 0 && loaded.isEmpty() && entries.isNotEmpty()) {
+        } else if (pending == 0 && all.isEmpty() && entries.isNotEmpty()) {
             Text("Your add-ons didn't find any sources for this one.", color = Palette.muted)
+        } else if (all.isNotEmpty() && shown.isEmpty()) {
+            Text("None of the sources match these filters. Pick All or show HDR above.", color = Palette.muted)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            val firstUrl = loaded.firstOrNull()?.first
-            loaded.forEach { (url, streams) ->
-                item(key = "h:$url") { SectionLabel(s.addonName(url), Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp)) }
-                items(streams.size, key = { "$url#$it" }) { i ->
-                    SourceRow(streams[i], if (url == firstUrl && i == 0) first else null) { s.play(d, video, streams[i]) }
+            // "Best match" keeps each add-on's own order under its name; the other sorts mix them into one list.
+            val grouped = s.sourceSort == SourceSort.Best
+            var lastAddon: String? = null
+            shown.forEachIndexed { i, e ->
+                if (grouped && e.addonUrl != lastAddon) {
+                    lastAddon = e.addonUrl
+                    item(key = "h:${e.addonUrl}") { SectionLabel(s.addonName(e.addonUrl), Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp)) }
+                }
+                item(key = "${e.addonUrl}#${System.identityHashCode(e.stream)}") {
+                    SourceRow(e.stream, e.info, if (grouped) null else s.addonName(e.addonUrl), if (i == 0) first else null) { s.play(d, video, e.stream) }
                 }
             }
             if (pending > 0) item(key = "pending") {
@@ -232,13 +244,68 @@ private fun SourcesPanel(s: StremioModel, d: StremioModel.Detail) {
         }
     }
     // Land on the first source once one shows up (unless Resume has focus).
-    val hasAny = loaded.isNotEmpty()
+    val hasAny = shown.isNotEmpty()
     val resumable = s.libraryItem(d.preview.id)?.inContinueWatching == true
     LaunchedEffect(hasAny, d.sourcesVideoId) { if (hasAny && (d.isSeries || !resumable)) { delay(60); runCatching { first.requestFocus() } } }
 }
 
+/** Picture size, HDR and sort, above the list. Only the sizes that were actually found are offered. */
 @Composable
-private fun SourceRow(stream: Stream, focus: FocusRequester?, onClick: () -> Unit) {
+private fun SourceFilters(s: StremioModel, all: List<StremioModel.SourceEntry>) {
+    val hdrCount = all.count { it.info.hdr != null }
+    // Counts are what you'd see with the HDR choice as it is.
+    val countable = if (s.showHdr) all else all.filter { it.info.hdr == null }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 2.dp)) {
+        item { FilterChip("All ${countable.size}", s.sourceQuality == null) { s.chooseSourceQuality(null) } }
+        items(SourceInfo.QUALITIES.filter { q -> all.any { it.info.quality == q } }) { q ->
+            FilterChip("$q ${countable.count { it.info.quality == q }}", s.sourceQuality == q) { s.chooseSourceQuality(q) }
+        }
+        if (hdrCount > 0) item {
+            FilterChip(if (s.showHdr) "HDR shown" else "HDR hidden $hdrCount", false, accent = !s.showHdr) { s.chooseShowHdr(!s.showHdr) }
+        }
+        item {
+            // OK steps through the sorts.
+            FilterChip("Sort: ${s.sourceSort.label}", false) {
+                s.chooseSourceSort(SourceSort.entries[(s.sourceSort.ordinal + 1) % SourceSort.entries.size])
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, on: Boolean, accent: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (on) Palette.accent else Palette.surface2, contentColor = if (on) Palette.accentInk else if (accent) Palette.accent else Palette.fg,
+            focusedContainerColor = Color.White, focusedContentColor = Palette.accentInk,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+    ) {
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))
+    }
+}
+
+/** Quality, HDR, size and seeders as small badges. */
+@Composable
+private fun SourceBadges(info: SourceInfo) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        info.quality?.let { Badge(it, Palette.fg, Palette.surface3) }
+        info.hdr?.let { Badge(it, Palette.accentInk, Palette.accent) }
+        info.sizeBytes?.let { Badge(SourceInfo.formatSize(it), Palette.muted, Color.Transparent) }
+        info.seeders?.let { Badge("👤 $it", Palette.muted, Color.Transparent) }
+    }
+}
+
+@Composable
+private fun Badge(text: String, color: Color, background: Color) {
+    Text(text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(background).padding(horizontal = 5.dp, vertical = 1.dp))
+}
+
+@Composable
+private fun SourceRow(stream: Stream, info: SourceInfo, addon: String?, focus: FocusRequester?, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
@@ -257,10 +324,13 @@ private fun SourceRow(stream: Stream, focus: FocusRequester?, onClick: () -> Uni
                     stream.ytId != null -> "YouTube · not supported"
                     else -> "Website only"
                 }
-                Text(kind, fontSize = 11.sp, color = if (stream.playable) Palette.faint else Color(0xFFFF8A80))
+                Text(listOfNotNull(kind, addon).joinToString(" · "), fontSize = 11.sp, color = if (stream.playable) Palette.faint else Color(0xFFFF8A80),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Text(stream.description ?: stream.filename ?: "", fontSize = 12.sp, color = Color(0xFFC3CAD6), maxLines = 4, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                SourceBadges(info)
+                Text(stream.description ?: stream.filename ?: "", fontSize = 12.sp, color = Color(0xFFC3CAD6), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

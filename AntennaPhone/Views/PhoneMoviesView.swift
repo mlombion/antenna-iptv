@@ -383,26 +383,31 @@ private struct SourcesList: View {
     var episodeTitle: String? { video?.title }
     @State private var groups: [StremioStore.SourceGroup] = []
     @State private var chooseFor: StremioStream?
+    @State private var filters = SourceFilters.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let pending = groups.filter { if case .loading = $0.state { true } else { false } }.count
+            let all = filters.all(groups)
+            let shown = filters.visible(all)
             HStack(alignment: .firstTextBaseline) {
                 Text("Sources").font(.system(size: 18, weight: .bold))
                 Spacer()
-                Text(pending > 0 ? "\(pending) add-on\(pending == 1 ? "" : "s") looking…" : "").font(.system(size: 12)).foregroundStyle(Theme.faint)
+                Text(pending > 0 ? "\(pending) add-on\(pending == 1 ? "" : "s") looking…" : shown.count < all.count ? "\(shown.count) of \(all.count) shown" : "")
+                    .font(.system(size: 12)).foregroundStyle(Theme.faint)
             }
             Text(model.cast.devices.isEmpty ? "Tap a source to play it." : "Tap a source to play it here or on your TV.")
                 .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
-            ForEach(groups) { g in
-                if case .loaded(let streams) = g.state {
-                    Text(g.addon.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.faint).padding(.top, 6)
-                    ForEach(streams) { st in
-                        Button { send(st) } label: { SourceRow(stream: st) }
-                            .buttonStyle(.plain)
-                            .disabled(!st.playable)
-                    }
+            if !all.isEmpty { SourceFilterBar(all: all) }
+            if !all.isEmpty, shown.isEmpty { Text("None of the sources match these filters.").foregroundStyle(Theme.muted) }
+            // "Best match" keeps each add-on's order under its name; the other sorts mix them into one list.
+            ForEach(Array(shown.enumerated()), id: \.element.id) { i, e in
+                if filters.sort == .best, i == 0 || shown[i - 1].addon != e.addon {
+                    Text(e.addon.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.faint).padding(.top, 6)
                 }
+                Button { send(e.stream) } label: { SourceRow(stream: e.stream, info: e.info, addon: filters.sort == .best ? nil : e.addon) }
+                    .buttonStyle(.plain)
+                    .disabled(!e.stream.playable)
             }
             if pending > 0 { ProgressView().frame(maxWidth: .infinity).padding(8) }
             if pending == 0, !groups.contains(where: { if case .loaded = $0.state { true } else { false } }) {
@@ -434,15 +439,20 @@ private struct SourcesList: View {
 
 private struct SourceRow: View {
     let stream: StremioStream
+    let info: SourceInfo
+    var addon: String? = nil
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text((stream.name ?? stream.addonName).trimmingCharacters(in: .whitespacesAndNewlines))
                     .font(.system(size: 13, weight: .bold)).lineLimit(3)
-                Text(stream.kind).font(.system(size: 11)).foregroundStyle(stream.playable ? Theme.faint : Theme.live)
+                Text([stream.kind, addon].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(stream.playable ? Theme.faint : Theme.live)
             }
             .frame(width: 96, alignment: .leading)
-            Text(stream.description ?? "").font(.system(size: 12)).foregroundStyle(Color(hex: 0xC3CAD6)).lineLimit(5)
+            VStack(alignment: .leading, spacing: 5) {
+                SourceBadges(info: info)
+                Text(stream.description ?? "").font(.system(size: 12)).foregroundStyle(Color(hex: 0xC3CAD6)).lineLimit(5)
+            }
             Spacer(minLength: 0)
             Image(systemName: "tv").font(.system(size: 13)).foregroundStyle(stream.playable ? Theme.accent : Theme.faint)
         }

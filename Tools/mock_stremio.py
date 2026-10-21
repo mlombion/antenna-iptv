@@ -88,6 +88,19 @@ def streams_for(type_, vid):
          "infoHash": BBB_HASH, "fileIdx": None, "sources": TRACKERS, "behaviorHints": {"bingeGroup": "test-torrent"}},
     ]
     out[1].pop("fileIdx")
+    # Torrentio-style variants so filtering and sorting can be tried: same playable Big Buck Bunny torrent,
+    # described like real releases (picture size, HDR, size, seeders).
+    for name, desc in [
+        ("Test\n4k DV | HDR", "Show.S01E01.2160p.WEB-DL.DV.HDR.H265\n👤 412 💾 9.8 GB ⚙️ TestSite"),
+        ("Test\n4k HDR", "Show.S01E01.2160p.WEB.HDR10.x265\n👤 230 💾 6.1 GB ⚙️ TestSite"),
+        ("Test\n4k", "Show.S01E01.2160p.WEB.x265\n👤 95 💾 4.4 GB ⚙️ TestSite"),
+        ("Test\n1080p", "Show.S01E01.1080p.WEB.H264\n👤 880 💾 2.3 GB ⚙️ TestSite"),
+        ("Test\n1080p", "Show.S01E01.1080p.WEB.x265\n👤 140 💾 980 MB ⚙️ TestSite"),
+        ("Test\n720p", "Show.S01E01.720p.WEB.H264\n👤 66 💾 610 MB ⚙️ TestSite"),
+        ("Test\nSD", "Show.S01E01.HDRip.XviD\n👤 12 💾 350 MB ⚙️ TestSite"),
+    ]:
+        out.append({"name": name, "description": desc, "infoHash": BBB_HASH, "sources": TRACKERS,
+                    "behaviorHints": {"bingeGroup": "test-" + name.split("\n")[1]}})
     return out
 
 

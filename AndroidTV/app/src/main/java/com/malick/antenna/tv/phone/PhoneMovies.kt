@@ -35,6 +35,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -66,6 +68,8 @@ import com.malick.antenna.tv.AppViewModel
 import com.malick.antenna.tv.StremioModel
 import com.malick.antenna.tv.data.stremio.LibraryItem
 import com.malick.antenna.tv.data.stremio.MetaPreview
+import com.malick.antenna.tv.data.stremio.SourceInfo
+import com.malick.antenna.tv.data.stremio.SourceSort
 import com.malick.antenna.tv.data.stremio.Stream
 import com.malick.antenna.tv.data.stremio.Video
 import com.malick.antenna.tv.ui.Palette
@@ -345,10 +349,11 @@ private fun EpisodeRow(s: StremioModel, d: StremioModel.Detail, v: Video, isCurr
     }
 }
 
-/** The sources every add-on found, grouped by add-on, as they arrive. */
+/** The sources every add-on found, as they arrive: filtered by picture size and HDR, sorted as chosen. */
 private fun LazyListScope.sourceItems(s: StremioModel, d: StremioModel.Detail, video: Video?, pick: (Video?, Stream) -> Unit, rowColor: Color = Palette.surface) {
     val entries = d.sources.toList()
-    val loaded = entries.mapNotNull { (url, st) -> (st as? StremioModel.SourcesState.Loaded)?.let { url to it.streams } }
+    val all = s.allSources(d)
+    val shown = s.visibleSources(d)
     val pending = d.sourcesPending
     item(key = "sources") {
         Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
@@ -356,19 +361,30 @@ private fun LazyListScope.sourceItems(s: StremioModel, d: StremioModel.Detail, v
             Text(when {
                 d.sourcesVideoId == null -> "Looking…"
                 pending > 0 -> "$pending add-on${if (pending == 1) "" else "s"} still looking…"
-                loaded.isEmpty() -> ""
-                else -> "${loaded.sumOf { it.second.size }} found"
+                all.isEmpty() -> ""
+                shown.size < all.size -> "${shown.size} of ${all.size} shown"
+                else -> "${all.size} found"
             }, fontSize = 12.5.sp, color = Palette.faint)
         }
     }
+    if (all.isNotEmpty()) item(key = "filters") { PhoneSourceFilters(s, all) }
     if (entries.isEmpty() && d.sourcesVideoId != null) item { Hint("None of your add-ons provide sources for this.") }
-    else if (pending == 0 && loaded.isEmpty() && entries.isNotEmpty()) item { Hint("Your add-ons didn't find any sources for this one.") }
-    loaded.forEach { (url, streams) ->
-        item(key = "h:$url") {
-            Text(s.addonName(url).uppercase(), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Palette.faint, letterSpacing = 1.sp,
-                modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp))
+    else if (pending == 0 && all.isEmpty() && entries.isNotEmpty()) item { Hint("Your add-ons didn't find any sources for this one.") }
+    else if (all.isNotEmpty() && shown.isEmpty()) item { Hint("None of the sources match these filters.") }
+    // "Best match" keeps each add-on's own order under its name; the other sorts mix them into one list.
+    val grouped = s.sourceSort == SourceSort.Best
+    var lastAddon: String? = null
+    shown.forEach { e ->
+        if (grouped && e.addonUrl != lastAddon) {
+            lastAddon = e.addonUrl
+            item(key = "h:${e.addonUrl}") {
+                Text(s.addonName(e.addonUrl).uppercase(), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Palette.faint, letterSpacing = 1.sp,
+                    modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp))
+            }
         }
-        items(streams.size, key = { "$url#$it" }) { i -> SourceRow(streams[i], rowColor) { pick(video, streams[i]) } }
+        item(key = "${e.addonUrl}#${System.identityHashCode(e.stream)}") {
+            SourceRow(e.stream, e.info, if (grouped) null else s.addonName(e.addonUrl), rowColor) { pick(video, e.stream) }
+        }
     }
     if (pending > 0) item(key = "pending") {
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -378,11 +394,37 @@ private fun LazyListScope.sourceItems(s: StremioModel, d: StremioModel.Detail, v
     }
 }
 
+/** Picture size pills, HDR, and a sort menu. Only sizes that were actually found are offered. */
+@Composable
+private fun PhoneSourceFilters(s: StremioModel, all: List<StremioModel.SourceEntry>) {
+    val hdrCount = all.count { it.info.hdr != null }
+    val countable = if (s.showHdr) all else all.filter { it.info.hdr == null }
+    var sortMenu by remember { mutableStateOf(false) }
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Box {
+                Pill("⇅ ${s.sourceSort.label}", false) { sortMenu = true }
+                DropdownMenu(sortMenu, { sortMenu = false }) {
+                    SourceSort.entries.forEach { v ->
+                        DropdownMenuItem(text = { Text(v.label, color = if (v == s.sourceSort) Palette.accent else Palette.fg) },
+                            onClick = { sortMenu = false; s.chooseSourceSort(v) })
+                    }
+                }
+            }
+        }
+        item { Pill("All ${countable.size}", s.sourceQuality == null) { s.chooseSourceQuality(null) } }
+        items(SourceInfo.QUALITIES.filter { q -> all.any { it.info.quality == q } }) { q ->
+            Pill("$q ${countable.count { it.info.quality == q }}", s.sourceQuality == q) { s.chooseSourceQuality(q) }
+        }
+        if (hdrCount > 0) item { Pill(if (s.showHdr) "HDR shown" else "HDR hidden $hdrCount", false) { s.chooseShowHdr(!s.showHdr) } }
+    }
+}
+
 @Composable
 private fun Hint(text: String) = Text(text, color = Palette.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
 @Composable
-private fun SourceRow(stream: Stream, color: Color, onClick: () -> Unit) {
+private fun SourceRow(stream: Stream, info: SourceInfo, addon: String?, color: Color, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(color)
         .clickable(onClick = onClick).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.width(96.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -393,10 +435,25 @@ private fun SourceRow(stream: Stream, color: Color, onClick: () -> Unit) {
                 stream.ytId != null -> "YouTube · not supported"
                 else -> "Website only"
             }
-            Text(kind, fontSize = 10.5.sp, color = if (stream.playable) Palette.faint else Color(0xFFFF8A80))
+            Text(listOfNotNull(kind, addon).joinToString(" · "), fontSize = 10.5.sp, color = if (stream.playable) Palette.faint else Color(0xFFFF8A80),
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Text(stream.description ?: stream.filename ?: "", fontSize = 12.sp, color = Color(0xFFC3CAD6), maxLines = 5, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            // Picture size, HDR, file size and seeders at a glance.
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                info.quality?.let { Tag(it, Palette.fg, Palette.surface3) }
+                info.hdr?.let { Tag(it, Palette.accentInk, Palette.accent) }
+                info.sizeBytes?.let { Tag(SourceInfo.formatSize(it), Palette.muted, Color.Transparent) }
+                info.seeders?.let { Tag("👤 $it", Palette.muted, Color.Transparent) }
+            }
+            Text(stream.description ?: stream.filename ?: "", fontSize = 12.sp, color = Color(0xFFC3CAD6), maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
     }
+}
+
+@Composable
+private fun Tag(text: String, color: Color, background: Color) {
+    Text(text, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(background).padding(horizontal = 5.dp, vertical = 1.dp))
 }
 

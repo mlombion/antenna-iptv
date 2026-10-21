@@ -132,6 +132,20 @@ class Storage(context: Context) {
         get() = prefs.getString("subtitleLang", null)
         set(v) = prefs.edit().putString("subtitleLang", v).apply()
 
+    /** The sources list: picture size filter ("4K", "1080p"… or null for all) and sort order. */
+    var sourceQuality: String?
+        get() = prefs.getString("sourceQuality", null)
+        set(v) = prefs.edit().putString("sourceQuality", v).apply()
+
+    var sourceSort: String
+        get() = prefs.getString("sourceSort", "Best")!!
+        set(v) = prefs.edit().putString("sourceSort", v).apply()
+
+    /** Show HDR sources: null follows the screen (hidden on screens that can't show HDR). */
+    var showHdr: Boolean?
+        get() = if (prefs.contains("showHdr")) prefs.getBoolean("showHdr", true) else null
+        set(v) = prefs.edit().apply { if (v == null) remove("showHdr") else putBoolean("showHdr", v) }.apply()
+
     /** Last source played per title, so Resume and the next episode can reuse it. */
     var lastStreams: String
         get() = prefs.getString("lastStreams", "{}")!!

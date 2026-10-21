@@ -13,6 +13,8 @@ import com.malick.antenna.tv.data.stremio.CatalogDef
 import com.malick.antenna.tv.data.stremio.LibraryItem
 import com.malick.antenna.tv.data.stremio.MetaDetail
 import com.malick.antenna.tv.data.stremio.MetaPreview
+import com.malick.antenna.tv.data.stremio.SourceInfo
+import com.malick.antenna.tv.data.stremio.SourceSort
 import com.malick.antenna.tv.data.stremio.Stream
 import com.malick.antenna.tv.data.stremio.StremioApi
 import com.malick.antenna.tv.data.stremio.StremioException
@@ -36,7 +38,7 @@ import org.json.JSONObject
  * of whatever the add-ons find. Progress is written back to the account so the official apps stay in sync.
  */
 class StremioModel(
-    app: Application,
+    private val app: Application,
     private val scope: CoroutineScope,
     private val storage: Storage,
     private val toast: (String) -> Unit,
@@ -309,6 +311,36 @@ class StremioModel(
     }
 
     fun addonName(transportUrl: String) = addons.firstOrNull { it.transportUrl == transportUrl }?.name ?: "Add-on"
+
+    // ---- The sources list: picture size filter, HDR, sort (remembered)
+
+    /** Screens without HDR (like an older TV) show HDR sources dark and washed out, so those are hidden by default. */
+    val screenShowsHdr = SourceInfo.screenShowsHdr(app)
+    var sourceQuality by mutableStateOf(storage.sourceQuality); private set
+    var sourceSort by mutableStateOf(runCatching { SourceSort.valueOf(storage.sourceSort) }.getOrDefault(SourceSort.Best)); private set
+    var showHdr by mutableStateOf(storage.showHdr ?: screenShowsHdr); private set
+
+    fun chooseSourceQuality(q: String?) { sourceQuality = q; storage.sourceQuality = q }
+    fun chooseSourceSort(v: SourceSort) { sourceSort = v; storage.sourceSort = v.name }
+    /** Back to following the screen when you pick what the screen would have picked anyway. */
+    fun chooseShowHdr(v: Boolean) { showHdr = v; storage.showHdr = if (v == screenShowsHdr) null else v }
+
+    /** A source as the list shows it: which add-on found it, and what was read from its description. */
+    data class SourceEntry(val addonUrl: String, val stream: Stream, val info: SourceInfo)
+
+    /** Every source found so far, before filtering. */
+    fun allSources(d: Detail): List<SourceEntry> = d.sources.toList().flatMap { (url, st) ->
+        (st as? SourcesState.Loaded)?.streams.orEmpty().map { SourceEntry(url, it, SourceInfo.of(it)) }
+    }
+
+    /** The sources that pass the filters, in the chosen order (add-on order for "Best match"). */
+    fun visibleSources(d: Detail): List<SourceEntry> {
+        val passing = allSources(d).filter { e ->
+            (sourceQuality == null || e.info.quality == sourceQuality) && (showHdr || e.info.hdr == null)
+        }
+        val sorted = sourceSort.apply(passing.map { it.stream to it.info })
+        return sorted.map { (stream, _) -> passing.first { it.stream === stream } }
+    }
 
     fun toggleLibrary(d: Detail) {
         val existing = libraryItem(d.preview.id)

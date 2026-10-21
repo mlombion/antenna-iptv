@@ -636,20 +636,25 @@ private struct MacSourcesList: View {
     let video: StremioVideo?
     let heading: String
     @State private var groups: [StremioStore.SourceGroup] = []
+    @State private var filters = SourceFilters.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let pending = groups.filter { if case .loading = $0.state { true } else { false } }.count
+            let all = filters.all(groups)
+            let shown = filters.visible(all)
             HStack(alignment: .firstTextBaseline) {
                 Text(heading).font(.system(size: 17, weight: .bold)).lineLimit(1)
                 Spacer()
                 if pending > 0 { Text("\(pending) add-on\(pending == 1 ? "" : "s") looking…").font(.system(size: 11.5)).foregroundStyle(Theme.faint) }
+                else if shown.count < all.count { Text("\(shown.count) of \(all.count) shown").font(.system(size: 11.5)).foregroundStyle(Theme.faint) }
             }
-            ForEach(groups) { g in
-                if case .loaded(let streams) = g.state {
-                    SectionLabel(g.addon).padding(.top, 6)
-                    ForEach(streams) { st in row(st) }
-                }
+            if !all.isEmpty { SourceFilterBar(all: all) }
+            if !all.isEmpty, shown.isEmpty { Text("None of the sources match these filters.").foregroundStyle(Theme.muted) }
+            // "Best match" keeps each add-on's order under its name; the other sorts mix them into one list.
+            ForEach(Array(shown.enumerated()), id: \.element.id) { i, e in
+                if filters.sort == .best, i == 0 || shown[i - 1].addon != e.addon { SectionLabel(e.addon).padding(.top, 6) }
+                row(e.stream, info: e.info, addon: filters.sort == .best ? nil : e.addon)
             }
             if pending > 0 { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(6) }
             if pending == 0, !groups.contains(where: { if case .loaded = $0.state { true } else { false } }) {
@@ -673,15 +678,18 @@ private struct MacSourcesList: View {
         }
     }
 
-    private func row(_ st: StremioStream) -> some View {
+    private func row(_ st: StremioStream, info: SourceInfo, addon: String?) -> some View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text((st.name ?? st.addonName).trimmingCharacters(in: .whitespacesAndNewlines)).font(.system(size: 12.5, weight: .bold)).lineLimit(3)
-                Text(st.kind).font(.system(size: 10.5)).foregroundStyle(st.playable ? Theme.faint : Theme.live)
+                Text([st.kind, addon].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 10.5)).foregroundStyle(st.playable ? Theme.faint : Theme.live)
             }
             .frame(width: 120, alignment: .leading)
-            Text(st.description ?? "").font(.system(size: 12)).foregroundStyle(Color(hex: 0xC3CAD6)).lineLimit(4)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 5) {
+                SourceBadges(info: info)
+                Text(st.description ?? "").font(.system(size: 12)).foregroundStyle(Color(hex: 0xC3CAD6)).lineLimit(4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if st.playable {
                 Button { model.playMovie(meta: detail?.meta ?? meta, detail: detail, video: video, videoID: videoID, stream: st) } label: {
                     Label("Play", systemImage: "play.fill")
