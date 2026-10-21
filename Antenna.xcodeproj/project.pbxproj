@@ -260,7 +260,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -272,7 +272,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.10;
+				MARKETING_VERSION = 0.11;
 				PRODUCT_BUNDLE_IDENTIFIER = com.malick.antenna;
 				PRODUCT_MODULE_NAME = Antenna;
 				PRODUCT_NAME = "Antenna IPTV";
@@ -290,7 +290,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -302,7 +302,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.10;
+				MARKETING_VERSION = 0.11;
 				PRODUCT_BUNDLE_IDENTIFIER = com.malick.antenna;
 				PRODUCT_MODULE_NAME = Antenna;
 				PRODUCT_NAME = "Antenna IPTV";
@@ -321,7 +321,7 @@
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "$(SRCROOT)/Vendor/libtorrent.xcframework/ios-arm64-simulator/libtorrent-rasterbar.a", "-framework", SystemConfiguration, "-framework", CoreFoundation);
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = 5N27C5UUC8;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Info-iOS.plist";
@@ -337,7 +337,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.10;
+				MARKETING_VERSION = 0.11;
 				PRODUCT_BUNDLE_IDENTIFIER = com.malick.antenna.phone;
 				PRODUCT_MODULE_NAME = AntennaPhone;
 				PRODUCT_NAME = "Antenna IPTV Phone";
@@ -360,7 +360,7 @@
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = ("$(inherited)", "$(SRCROOT)/Vendor/libtorrent.xcframework/ios-arm64-simulator/libtorrent-rasterbar.a", "-framework", SystemConfiguration, "-framework", CoreFoundation);
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = 5N27C5UUC8;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Info-iOS.plist";
@@ -376,7 +376,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.10;
+				MARKETING_VERSION = 0.11;
 				PRODUCT_BUNDLE_IDENTIFIER = com.malick.antenna.phone;
 				PRODUCT_MODULE_NAME = AntennaPhone;
 				PRODUCT_NAME = "Antenna IPTV Phone";

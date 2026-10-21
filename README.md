@@ -21,6 +21,8 @@ Built to replace IPTV Smarters Pro: it opens fast, stays open, and looks like a 
 
 **Movies & Series** (optional, with a Stremio account)
 - Your Stremio library, Continue Watching and installed add-ons: catalogs, search, episodes, sources
+- Sort sources by size (lightest first) or seeders and filter by picture size (4K, 1080p, 720p, SD); HDR sources are
+  hidden on screens that can't show them (they'd look dark)
 - On the Mac, click any row's title (or See all) to see the whole row as a full-screen grid
 - Progress is saved back to your Stremio account, so the official Stremio apps stay in sync
 - Torrent sources stream through a built-in engine on every device; direct links play as they are
@@ -30,6 +32,7 @@ Built to replace IPTV Smarters Pro: it opens fast, stays open, and looks like a 
 **Play on TV**
 - From the iPhone, an Android phone or the Mac, send a channel, movie or episode to an Antenna TV on the same Wi-Fi
 - The phone becomes the remote: pause, seek, ±10/30 s, subtitles, audio, next episode, volume
+- When the app comes back (or starts again), the phone picks up the TV you last used and shows what's playing
 
 **Phone remote for the whole TV**
 - Use the iPhone or Android phone as a **trackpad** for the TV or projector: a cursor appears on screen in every app (Google TV home,
