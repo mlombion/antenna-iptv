@@ -18,7 +18,7 @@ struct MoviesView: View {
                 ZStack {
                     board.screen(visible: grid == nil && selected == nil)
                     if let grid {
-                        MacMovieGridView(grid: grid, active: selected == nil, open: { selected = $0 }, back: { self.grid = nil })
+                        MacMovieGridView(grid: grid, store: s, active: selected == nil, open: { selected = $0 }, back: { self.grid = nil })
                             .id(grid.id)
                             .screen(visible: selected == nil)
                     }
@@ -126,10 +126,6 @@ struct MoviesView: View {
             Text("Nothing found for “\(query)”.").foregroundStyle(Theme.muted).padding(.horizontal, 28)
         }
     }
-}
-
-func typeLabel(_ type: String) -> String {
-    switch type { case "movie": "Movies"; case "series": "Series"; case "anime": "Anime"; default: type.capitalized }
 }
 
 struct MovieShelf<Content: View>: View {
@@ -242,99 +238,39 @@ struct MoviePoster: View {
 
 // MARK: - A whole row, full screen
 
-/// What a "see all" grid shows.
-enum MovieGrid: Identifiable, Equatable {
-    case continueWatching
-    case library
-    case catalog(addonURL: String, catalog: StremioCatalog)
-    case search(addonURL: String, catalog: StremioCatalog, query: String)
-
-    var id: String {
-        switch self {
-        case .continueWatching: "cw"
-        case .library: "library"
-        case .catalog(let a, let c): "c:\(a)/\(c.id)"
-        case .search(let a, let c, let q): "s:\(a)/\(c.id)/\(q)"
-        }
-    }
-}
-
 /// Every title in a row as a grid that fills the window. Catalogs keep loading pages as you scroll down
 /// (for add-ons that have more than one page). Esc or the back button returns to Movies & Series.
 private struct MacMovieGridView: View {
-    struct Entry: Identifiable {
-        let meta: StremioMeta
-        let subtitle: String?
-        let progress: Double?
-        var id: String { meta.id }
-    }
-
-    @Environment(AppModel.self) private var model
     let grid: MovieGrid
     /// False while a title's page covers the grid.
     let active: Bool
     let open: (StremioMeta) -> Void
     let back: () -> Void
 
-    @State private var pages: [StremioMeta] = []
-    @State private var loadingMore = false
-    @State private var exhausted = false
-    @State private var failed = false
-    @State private var filter = ""
-    @State private var type: String?
+    @State private var items: MovieGridModel
     @FocusState private var focused: Bool
 
-    private var addon: StremioAddon? {
-        switch grid {
-        case .catalog(let url, _), .search(let url, _, _): model.stremio.addons.first { $0.transportURL == url }
-        default: nil
-        }
-    }
-
-    private var title: String {
-        switch grid {
-        case .continueWatching: "Continue watching"
-        case .library: "Your library"
-        case .catalog(_, let c): "\(c.name) · \(typeLabel(c.type))"
-        case .search(_, let c, let q): "“\(q)” in \(c.name) · \(typeLabel(c.type))"
-        }
-    }
-
-    private var allEntries: [Entry] {
-        let s = model.stremio
-        switch grid {
-        case .continueWatching:
-            return s.continueWatching.map { Entry(meta: $0.meta, subtitle: $0.episodeLabel ?? $0.minutesLeft.map { "\($0) min left" }, progress: $0.progress) }
-        case .library:
-            return s.libraryItems.map { Entry(meta: $0.meta, subtitle: nil, progress: nil) }
-        case .catalog, .search:
-            return pages.map { Entry(meta: $0, subtitle: $0.releaseInfo, progress: nil) }
-        }
-    }
-
-    /// Movies / Series filter, when the row mixes both (your library usually does).
-    private var types: [String] { Array(Set(allEntries.map(\.meta.type))).filter { !$0.isEmpty }.sorted() }
-
-    private var entries: [Entry] {
-        let q = filter.trimmingCharacters(in: .whitespaces)
-        return allEntries.filter { e in
-            (type == nil || e.meta.type == type) && (q.isEmpty || e.meta.name.localizedCaseInsensitiveContains(q))
-        }
+    init(grid: MovieGrid, store: StremioStore, active: Bool, open: @escaping (StremioMeta) -> Void, back: @escaping () -> Void) {
+        self.grid = grid
+        self.active = active
+        self.open = open
+        self.back = back
+        _items = State(initialValue: MovieGridModel(grid: grid, store: store))
     }
 
     var body: some View {
-        let shown = entries
+        let shown = items.entries
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                header(count: shown.count)
+                header(items, count: shown.count)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 150), spacing: 18, alignment: .top)], alignment: .leading, spacing: 24) {
                     ForEach(shown) { e in
                         MoviePoster(meta: e.meta, subtitle: e.subtitle, progress: e.progress) { open(e.meta) }
-                            .onAppear { if e.id == shown.last?.id { loadMore() } }
+                            .onAppear { if e.id == shown.last?.id { items.loadMore() } }
                     }
                 }
                 .padding(.horizontal, 28)
-                footer(empty: shown.isEmpty)
+                footer(items, empty: shown.isEmpty)
             }
             .padding(.top, 40).padding(.bottom, 40)
         }
@@ -343,12 +279,13 @@ private struct MacMovieGridView: View {
         .focused($focused)
         .focusEffectDisabled()
         .onKeyPress(.escape) { back(); return .handled }
-        .onAppear { focused = true; start() }
+        .onAppear { focused = true; items.start() }
         .onChange(of: active) { _, a in if a { focused = true } }
     }
 
-    private func header(count: Int) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+    private func header(_ items: MovieGridModel, count: Int) -> some View {
+        @Bindable var items = items
+        return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center, spacing: 14) {
                 Button(action: back) {
                     Image(systemName: "chevron.left").font(.system(size: 15, weight: .bold)).frame(width: 36, height: 36)
@@ -357,24 +294,24 @@ private struct MacMovieGridView: View {
                 }
                 .buttonStyle(.plain).help("Back to Movies & Series (Esc)")
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.system(size: 26, weight: .heavy)).tracking(-0.5).lineLimit(1)
-                    Text([addon?.name, "\(count) title\(count == 1 ? "" : "s")" + (exhausted || addon == nil ? "" : "+")].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 12)).foregroundStyle(Theme.faint)
+                    Text(grid.title).font(.system(size: 26, weight: .heavy)).tracking(-0.5).lineLimit(1)
+                    Text(items.subtitle(count: count)).font(.system(size: 12)).foregroundStyle(Theme.faint)
                 }
                 Spacer()
                 HStack(spacing: 8) {
                     Image(systemName: "line.3.horizontal.decrease").foregroundStyle(Theme.muted)
-                    TextField("Filter by name", text: $filter).textFieldStyle(.plain).frame(width: 180)
-                    if !filter.isEmpty { Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.faint) }.buttonStyle(.plain) }
+                    TextField("Filter by name", text: $items.filter).textFieldStyle(.plain).frame(width: 180)
+                    if !items.filter.isEmpty { Button { items.filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.faint) }.buttonStyle(.plain) }
                 }
                 .padding(.horizontal, 12).frame(height: 34)
                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 9))
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
             }
+            let types = items.types
             if types.count > 1 {
                 HStack(spacing: 8) {
-                    pill("All", on: type == nil) { type = nil }
-                    ForEach(types, id: \.self) { t in pill(typeLabel(t), on: type == t) { type = t } }
+                    pill("All", on: items.type == nil) { items.type = nil }
+                    ForEach(types, id: \.self) { t in pill(typeLabel(t), on: items.type == t) { items.type = t } }
                 }
             }
         }
@@ -391,55 +328,12 @@ private struct MacMovieGridView: View {
         .buttonStyle(.plain)
     }
 
-    @ViewBuilder private func footer(empty: Bool) -> some View {
-        if loadingMore {
+    @ViewBuilder private func footer(_ items: MovieGridModel, empty: Bool) -> some View {
+        if items.loadingMore {
             HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Loading more…").foregroundStyle(Theme.muted) }
                 .frame(maxWidth: .infinity)
         } else if empty {
-            Text(failed ? "This add-on didn't answer. Try again later." : filter.isEmpty ? "Nothing here yet." : "Nothing matches “\(filter)”.")
-                .foregroundStyle(Theme.muted).padding(.horizontal, 28)
-        }
-    }
-
-    // MARK: Pages
-
-    private func start() {
-        switch grid {
-        case .catalog(_, let c):
-            // Start from what the row already loaded.
-            if case .loaded(let metas)? = model.stremio.rows[c.id] { pages = metas } else { loadMore() }
-            if !c.supportsPaging { exhausted = !pages.isEmpty }
-        case .search(_, let c, _):
-            if case .loaded(let metas)? = model.stremio.searchResults[c.id] { pages = metas }
-            exhausted = !c.supportsPaging
-            if pages.isEmpty { loadMore() }
-        default:
-            exhausted = true
-        }
-    }
-
-    private func loadMore() {
-        guard !loadingMore, !exhausted, let addon else { return }
-        let catalog: StremioCatalog, query: String?
-        switch grid {
-        case .catalog(_, let c): catalog = c; query = nil
-        case .search(_, let c, let q): catalog = c; query = q
-        default: return
-        }
-        loadingMore = true
-        Task {
-            defer { loadingMore = false }
-            do {
-                let page = try await StremioAPI.catalog(addon, catalog, search: query, skip: pages.count)
-                let known = Set(pages.map(\.id))
-                let new = page.filter { !known.contains($0.id) }
-                pages += new
-                // No new titles means the add-on has no more pages (some just repeat the last one).
-                if new.isEmpty || !catalog.supportsPaging { exhausted = true }
-            } catch {
-                failed = pages.isEmpty
-                exhausted = true
-            }
+            Text(items.emptyMessage).foregroundStyle(Theme.muted).padding(.horizontal, 28)
         }
     }
 }

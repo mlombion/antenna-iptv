@@ -22,6 +22,7 @@ struct PhoneMoviesView: View {
             .navigationTitle("Movies & Series")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: StremioMeta.self) { TitleView(preview: $0) }
+            .navigationDestination(for: MovieGrid.self) { PhoneMovieGridView(grid: $0, store: s) }
             .modifier(SearchIfSignedIn(signedIn: s.signedIn, query: $query))
             .onChange(of: query) { _, q in s.search(q) }
         }
@@ -39,7 +40,7 @@ struct PhoneMoviesView: View {
                     Text(error).font(.system(size: 13)).foregroundStyle(Theme.live).padding(.horizontal, 16)
                 }
                 if !s.continueWatching.isEmpty {
-                    shelf("Continue watching", source: nil) {
+                    shelf("Continue watching", source: nil, seeAll: .continueWatching) {
                         ForEach(s.continueWatching) { item in
                             NavigationLink(value: item.meta) {
                                 Poster(meta: item.meta, subtitle: item.episodeLabel ?? item.minutesLeft.map { "\($0) min left" }, progress: item.progress)
@@ -48,7 +49,7 @@ struct PhoneMoviesView: View {
                     }
                 }
                 if !s.libraryItems.isEmpty {
-                    shelf("Your library", source: nil) {
+                    shelf("Your library", source: nil, seeAll: .library) {
                         ForEach(s.libraryItems.prefix(60)) { item in
                             NavigationLink(value: item.meta) { Poster(meta: item.meta, subtitle: nil, progress: nil) }
                         }
@@ -76,7 +77,8 @@ struct PhoneMoviesView: View {
                 ForEach(entries, id: \.1.id) { addon, catalog, state in
                     switch state {
                     case .loaded(let metas):
-                        shelf("\(catalog.name) · \(typeLabel(catalog.type))", source: addon.name) {
+                        shelf("\(catalog.name) · \(typeLabel(catalog.type))", source: addon.name,
+                              seeAll: .search(addonURL: addon.transportURL, catalog: catalog, query: query)) {
                             ForEach(metas) { m in NavigationLink(value: m) { Poster(meta: m, subtitle: m.releaseInfo, progress: nil) } }
                         }
                     case .loading:
@@ -105,17 +107,22 @@ private struct SearchIfSignedIn: ViewModifier {
     }
 }
 
-func typeLabel(_ type: String) -> String {
-    switch type { case "movie": "Movies"; case "series": "Series"; case "anime": "Anime"; default: type.capitalized }
-}
-
+/// A row of posters. Its title (and "See all") opens the whole row full screen.
 @ViewBuilder
-private func shelf<Content: View>(_ title: String, source: String?, @ViewBuilder content: () -> Content) -> some View {
+private func shelf<Content: View>(_ title: String, source: String?, seeAll: MovieGrid, @ViewBuilder content: () -> Content) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title).font(.system(size: 18, weight: .bold))
-            if let source { Text(source).font(.system(size: 12)).foregroundStyle(Theme.faint) }
+        NavigationLink(value: seeAll) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title).font(.system(size: 18, weight: .bold)).lineLimit(1)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.faint)
+                if let source { Text(source).font(.system(size: 12)).foregroundStyle(Theme.faint).lineLimit(1) }
+                Spacer(minLength: 8)
+                Text("See all").font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.accent)
+            }
+            .foregroundStyle(Theme.fg)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .padding(.horizontal, 16)
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 12) { content() }.padding(.horizontal, 16)
@@ -133,7 +140,8 @@ private struct CatalogShelf: View {
         Group {
             switch model.stremio.rows[catalog.id] {
             case .loaded(let metas):
-                shelf("\(catalog.name) · \(typeLabel(catalog.type))", source: addon.name) {
+                shelf("\(catalog.name) · \(typeLabel(catalog.type))", source: addon.name,
+                      seeAll: .catalog(addonURL: addon.transportURL, catalog: catalog)) {
                     ForEach(metas) { m in NavigationLink(value: m) { Poster(meta: m, subtitle: m.releaseInfo, progress: nil) } }
                 }
             case .failed:
@@ -196,6 +204,81 @@ struct Poster: View {
             Button { model.stremio.toggleLibrary(meta) } label: {
                 Label(inLibrary ? "Remove from library" : "Add to library", systemImage: inLibrary ? "minus.circle" : "plus")
             }
+        }
+    }
+}
+
+// MARK: - A whole row, full screen
+
+/// Every title in a row as a grid, like "See all" on the Mac: filter by name, Movies / Series, and catalogs
+/// keep loading as you scroll down.
+private struct PhoneMovieGridView: View {
+    @State private var items: MovieGridModel
+
+    init(grid: MovieGrid, store: StremioStore) {
+        _items = State(initialValue: MovieGridModel(grid: grid, store: store))
+    }
+
+    var body: some View {
+        let shown = items.entries
+        GeometryReader { geo in
+            // Three posters a row on a phone, more in landscape.
+            let columns = max(3, Int((geo.size.width - 32 + 12) / 122))
+            let width = (geo.size.width - 32 - CGFloat(columns - 1) * 12) / CGFloat(columns)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    header(count: shown.count)
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: 12, alignment: .top), count: columns),
+                              alignment: .leading, spacing: 18) {
+                        ForEach(shown) { e in
+                            NavigationLink(value: e.meta) { Poster(meta: e.meta, subtitle: e.subtitle, progress: e.progress, width: width) }
+                                .onAppear { if e.id == shown.last?.id { items.loadMore() } }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    footer(empty: shown.isEmpty)
+                }
+                .padding(.top, 6)
+                .padding(.bottom, 90)
+            }
+        }
+        .background(Theme.bg)
+        .navigationTitle(items.grid.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $items.filter, placement: .navigationBarDrawer(displayMode: .always), prompt: "Filter by name")
+        .onAppear { items.start() }
+    }
+
+    private func header(count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(items.subtitle(count: count)).font(.system(size: 12.5)).foregroundStyle(Theme.faint)
+            let types = items.types
+            if types.count > 1 {
+                HStack(spacing: 8) {
+                    pill("All", on: items.type == nil) { items.type = nil }
+                    ForEach(types, id: \.self) { t in pill(typeLabel(t), on: items.type == t) { items.type = t } }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func pill(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).font(.system(size: 13, weight: .semibold))
+                .padding(.horizontal, 14).frame(height: 32)
+                .background(on ? Theme.accent : Theme.surface2, in: Capsule())
+                .foregroundStyle(on ? Theme.accentInk : Theme.fg)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func footer(empty: Bool) -> some View {
+        if items.loadingMore {
+            HStack(spacing: 10) { ProgressView(); Text("Loading more…").foregroundStyle(Theme.muted) }
+                .frame(maxWidth: .infinity).padding(.top, 6)
+        } else if empty {
+            Text(items.emptyMessage).foregroundStyle(Theme.muted).padding(.horizontal, 16)
         }
     }
 }
