@@ -154,10 +154,13 @@ private struct CatalogShelf: View {
 }
 
 struct Poster: View {
+    @Environment(AppModel.self) private var model
     let meta: StremioMeta
     let subtitle: String?
     let progress: Double?
     var width: CGFloat = 110
+    /// Image loads get cancelled when a row changes under them (a title just added to the library): try again.
+    @State private var retries = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -165,7 +168,16 @@ struct Poster: View {
                 RoundedRectangle(cornerRadius: 10).fill(Theme.surface2)
                 Text(meta.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
                     .multilineTextAlignment(.center).padding(8).frame(maxHeight: .infinity)
-                AsyncImage(url: meta.poster) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+                AsyncImage(url: meta.poster) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else if phase.error != nil && retries < 3 {
+                        Color.clear.task { try? await Task.sleep(for: .milliseconds(400)); retries += 1 }
+                    } else {
+                        Color.clear
+                    }
+                }
+                .id(retries)
                 if let progress {
                     LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom).frame(height: 26)
                     ProgressLine(value: progress, height: 3).padding(7)
@@ -178,6 +190,13 @@ struct Poster: View {
         }
         .frame(width: width)
         .foregroundStyle(Theme.fg)
+        // Long-press a poster to add it to your library (or take it out) without opening it.
+        .contextMenu {
+            let inLibrary = model.stremio.libraryItem(meta.id)?.inLibrary == true
+            Button { model.stremio.toggleLibrary(meta) } label: {
+                Label(inLibrary ? "Remove from library" : "Add to library", systemImage: inLibrary ? "minus.circle" : "plus")
+            }
+        }
     }
 }
 
@@ -244,6 +263,7 @@ private struct TitleView: View {
                     if let item, item.inContinueWatching {
                         resumeLink(item)
                     }
+                    libraryButton(inLibrary: item?.inLibrary == true)
                 }
                 .padding(.horizontal, 16)
 
@@ -286,6 +306,21 @@ private struct TitleView: View {
             .padding(16)
         }
         .frame(height: 220)
+    }
+
+    /// Adds the title to your Stremio library (or takes it out), saved to your account like in the Stremio apps.
+    private func libraryButton(inLibrary: Bool) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            model.stremio.toggleLibrary(meta)
+        } label: {
+            Label(inLibrary ? "In your library" : "Add to library", systemImage: inLibrary ? "checkmark" : "plus")
+                .font(.system(size: 15, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(inLibrary ? Theme.accent : Theme.fg)
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
