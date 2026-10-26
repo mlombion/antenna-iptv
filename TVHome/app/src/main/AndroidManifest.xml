@@ -14,6 +14,8 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Chromecast built-in, kept awake by CastKeeper. -->
+        <package android:name="com.google.android.apps.mediashell" />
     </queries>
 
     <application

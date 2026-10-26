@@ -102,6 +102,7 @@ class HomeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = AppStore(this)
+        CastKeeper.keep(this)
         setContent {
             val scope = rememberCoroutineScope()
             reload = { scope.launch { store.reload() } }
