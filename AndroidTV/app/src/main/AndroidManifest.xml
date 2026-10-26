@@ -14,6 +14,11 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!-- The box's Chromecast built-in, kept awake by CastService. -->
+    <queries>
+        <package android:name="com.google.android.apps.mediashell" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:banner="@drawable/banner"

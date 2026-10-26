@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -53,6 +55,37 @@ class CastService : Service() {
     private var server: ServerSocket? = null
     private var nsd: NsdManager? = null
     private var registration: NsdManager.RegistrationListener? = null
+    private var castBound = false
+
+    /**
+     * Keeps the box's own Chromecast built-in awake. With Google's home screen turned off (Antenna Home), nothing
+     * else stays connected to it, so Android 14 freezes it after a while and phones stop seeing the TV in YouTube,
+     * Twitch and other cast buttons. Being connected from this always-on service gives it this service's priority.
+     */
+    private val castKeeper = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, service: IBinder?) {}
+        override fun onServiceDisconnected(name: ComponentName) {}
+        override fun onNullBinding(name: ComponentName) {}
+        // Chromecast was updated or force-stopped: connect again once it's back.
+        override fun onBindingDied(name: ComponentName) {
+            unbindCast()
+            scope.launch { delay(5_000); bindCast() }
+        }
+    }
+
+    private fun bindCast() {
+        if (castBound) return
+        val intent = Intent("com.google.cast.action.BIND")
+            .setComponent(ComponentName("com.google.android.apps.mediashell", "com.google.android.apps.mediashell.CastReceiverService"))
+        castBound = runCatching { bindService(intent, castKeeper, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+        // No Chromecast on this box: nothing to keep.
+        if (!castBound) runCatching { unbindService(castKeeper) }
+    }
+
+    private fun unbindCast() {
+        if (castBound) runCatching { unbindService(castKeeper) }
+        castBound = false
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,11 +104,13 @@ class CastService : Service() {
             startForeground(1, notification)
         }
         startServer()
+        bindCast()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
 
     override fun onDestroy() {
+        unbindCast()
         runCatching { registration?.let { nsd?.unregisterService(it) } }
         runCatching { server?.close() }
         super.onDestroy()
