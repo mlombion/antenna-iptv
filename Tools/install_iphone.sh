@@ -5,6 +5,16 @@ set -e
 setopt pipefail  # a failed build must stop here, not install an old one
 ROOT=${0:A:h:h}
 cd "$ROOT"
+# The newest Xcode on the Mac: the iPhone Duo only gives an app its whole inner screen when it's built with
+# the iOS 27.1 SDK or later (Xcode 27). ANTENNA_XCODE=/path/to/Xcode.app picks one by hand.
+if [[ -z "$DEVELOPER_DIR" ]]; then
+  best=0
+  for x in ${ANTENNA_XCODE:-} /Applications/Xcode*.app(N) ~/Downloads/Xcode*.app(N); do
+    v=$(defaults read "$x/Contents/Info" CFBundleShortVersionString 2>/dev/null) || continue
+    if (( ${v%%.*} > best )); then best=${v%%.*}; export DEVELOPER_DIR="$x/Contents/Developer"; fi
+  done
+  echo "Building with $(xcodebuild -version | head -1)"
+fi
 # The project ships with no team; then it comes from your signing certificate.
 TEAM=${ANTENNA_TEAM:-$(grep -m1 -E "DEVELOPMENT_TEAM = [A-Z0-9]+;" Antenna.xcodeproj/project.pbxproj | sed -E 's/.*= ([A-Z0-9]+);/\1/')}
 [[ -n "$TEAM" ]] || TEAM=$(security find-identity -v -p codesigning | grep -m1 "Developer ID Application" | sed -E 's/.*\(([A-Z0-9]{10})\)".*/\1/')

@@ -18,12 +18,14 @@ struct PhonePlayerView: View {
 
     var body: some View {
         GeometryReader { geo in
-            switch DuoPosture.of(geo.size, stand: stand) {
+            // Half-folding the Duo turns on Tabletop by itself; the Stand button does it on demand.
+            switch DuoPosture.of(geo.size, stand: stand || DuoHinge.shared.halfFolded) {
             case .open: DuoStadiumPlayer()
             case .tabletop: DuoTabletopPlayer { stand = false }
             case .phone: phoneLayout(geo)
             }
         }
+        .background(HingeWatcher())
         .devDuoFrame()
         .foregroundStyle(.white)
         .statusBarHidden(!showUI)

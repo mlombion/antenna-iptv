@@ -112,10 +112,13 @@ struct DuoTabletopPlayer: View {
                     HStack(spacing: 12) {
                         PlayOnTVButton()
                         Spacer()
-                        Button(action: layFlat) {
-                            Label("Lay flat", systemImage: "rectangle")
+                        // When the hinge put us here, unfolding the phone is how to leave.
+                        if !DuoHinge.shared.halfFolded {
+                            Button(action: layFlat) {
+                                Label("Lay flat", systemImage: "rectangle")
+                            }
+                            .buttonStyle(PillButtonStyle())
                         }
-                        .buttonStyle(PillButtonStyle())
                     }
                 }
                 .padding(.horizontal, 22)
