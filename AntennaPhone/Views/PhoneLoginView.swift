@@ -16,84 +16,42 @@ struct PhoneLoginView: View {
     /// iptv-org's public playlist of free, legally shared channels.
     private static let freeChannels = "https://iptv-org.github.io/iptv/index.m3u"
 
+    private var busy: Bool { model.phase == .connecting }
+
     var body: some View {
-        let busy = model.phase == .connecting
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .font(.system(size: 34, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                    (Text("Antenna ") + Text("IPTV").foregroundStyle(Theme.accent))
-                        .font(.system(size: 30, weight: .bold))
-                    Text(model.source == nil ? "Add your channels: an IPTV subscription or a playlist link." : "Add another source. Switch between them in Settings.")
-                        .foregroundStyle(Theme.muted)
-                }
-                .padding(.top, 40)
-                .padding(.bottom, 8)
-
-                Picker("", selection: $kind) {
-                    Text("Subscription").tag(IPTVSource.Kind.xtream)
-                    Text("Playlist link").tag(IPTVSource.Kind.playlist)
-                }
-                .pickerStyle(.segmented)
-                .disabled(busy)
-
-                if kind == .xtream {
-                    input("Name", text: $name, field: .name, hint: "Only shown in the app.")
-                    input("Server URL", text: $server, field: .server, prompt: "http://provider.example:8080", keyboard: .URL)
-                    input("Username", text: $username, field: .username)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Password").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
-                        SecureField("", text: $password)
-                            .textContentType(.password)
-                            .focused($field, equals: .password)
-                            .submitLabel(.go)
-                            .onSubmit(connect)
-                            .modifier(PhoneFieldChrome(focused: field == .password))
+        GeometryReader { geo in
+            if DuoPosture.of(geo.size) == .open {
+                // Open or half-folded Duo: the welcome on the left page, the form on the right, so the fold
+                // never runs through a field or the Connect button.
+                TwoPages {
+                    intro
+                        .frame(maxWidth: 360, alignment: .leading)
+                        .padding(.leftPage)
+                        .padding(.leading, 22)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                } right: {
+                    ScrollView {
+                        form
+                            .padding(.rightPage)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: 420)
+                            .frame(maxWidth: .infinity, minHeight: geo.size.height)
                     }
-                } else {
-                    input("Name", text: $playlistName, field: .playlistName, prompt: "Free TV", hint: "Only shown in the app.")
-                    input("Playlist link (M3U)", text: $link, field: .link, prompt: "https://example.com/playlist.m3u", keyboard: .URL)
-                    Button {
-                        link = Self.freeChannels
-                        if playlistName.isEmpty { playlistName = "Free TV (iptv-org)" }
-                    } label: { Label("Free channels from iptv-org", systemImage: "sparkles").font(.system(size: 14, weight: .medium)) }
-                    .disabled(busy)
                 }
-
-                if let error = model.loginError, !busy {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color(hex: 0xFF8A80))
-                        .font(.system(size: 13))
-                }
-
-                Button(action: connect) {
-                    Text(busy ? "Connecting…" : "Connect")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .foregroundStyle(Theme.accentInk)
-                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12))
-                }
-                .disabled(busy)
-
-                if busy { StepList(steps: model.steps) }
-
-                if kind == .xtream {
-                    Label("Your password is saved in this phone's Keychain.", systemImage: "lock.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.faint)
-                }
-
-                if model.source != nil && !busy {
-                    Button("Cancel") { model.cancelAddSource() }
-                        .frame(maxWidth: .infinity)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        intro
+                            .padding(.top, 40)
+                            .padding(.bottom, 8)
+                        form
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 40)
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 40)
-            .frame(maxWidth: 520)
-            .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(
@@ -104,12 +62,87 @@ struct PhoneLoginView: View {
             }
             .ignoresSafeArea()
         )
+        .devDuoFrame()
         .onAppear {
             // A subscription whose password went missing: fill in what's known.
             if let src = model.source, src.kind == .xtream, model.loginError != nil {
                 name = src.name
                 server = src.server
                 username = src.username
+            }
+        }
+    }
+
+    private var intro: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+            (Text("Antenna ") + Text("IPTV").foregroundStyle(Theme.accent))
+                .font(.system(size: 30, weight: .bold))
+            Text(model.source == nil ? "Add your channels: an IPTV subscription or a playlist link." : "Add another source. Switch between them in Settings.")
+                .foregroundStyle(Theme.muted)
+        }
+    }
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Picker("", selection: $kind) {
+                Text("Subscription").tag(IPTVSource.Kind.xtream)
+                Text("Playlist link").tag(IPTVSource.Kind.playlist)
+            }
+            .pickerStyle(.segmented)
+            .disabled(busy)
+
+            if kind == .xtream {
+                input("Name", text: $name, field: .name, hint: "Only shown in the app.")
+                input("Server URL", text: $server, field: .server, prompt: "http://provider.example:8080", keyboard: .URL)
+                input("Username", text: $username, field: .username)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Password").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
+                    SecureField("", text: $password)
+                        .textContentType(.password)
+                        .focused($field, equals: .password)
+                        .submitLabel(.go)
+                        .onSubmit(connect)
+                        .modifier(PhoneFieldChrome(focused: field == .password))
+                }
+            } else {
+                input("Name", text: $playlistName, field: .playlistName, prompt: "Free TV", hint: "Only shown in the app.")
+                input("Playlist link (M3U)", text: $link, field: .link, prompt: "https://example.com/playlist.m3u", keyboard: .URL)
+                Button {
+                    link = Self.freeChannels
+                    if playlistName.isEmpty { playlistName = "Free TV (iptv-org)" }
+                } label: { Label("Free channels from iptv-org", systemImage: "sparkles").font(.system(size: 14, weight: .medium)) }
+                .disabled(busy)
+            }
+
+            if let error = model.loginError, !busy {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color(hex: 0xFF8A80))
+                    .font(.system(size: 13))
+            }
+
+            Button(action: connect) {
+                Text(busy ? "Connecting…" : "Connect")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(Theme.accentInk)
+                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .disabled(busy)
+
+            if busy { StepList(steps: model.steps) }
+
+            if kind == .xtream {
+                Label("Your password is saved in this phone's Keychain.", systemImage: "lock.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.faint)
+            }
+
+            if model.source != nil && !busy {
+                Button("Cancel") { model.cancelAddSource() }
+                    .frame(maxWidth: .infinity)
             }
         }
     }
