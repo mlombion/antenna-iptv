@@ -19,7 +19,7 @@ struct PhoneRootView: View {
                     }
                 }
             case .ready:
-                PhoneTabs()
+                PhoneTabs().devDuoFrame()
             }
         }
         .overlay(alignment: .bottom) {
@@ -38,6 +38,7 @@ struct PhoneRootView: View {
 private struct PhoneTabs: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         @Bindable var model = model
@@ -71,8 +72,16 @@ private struct PhoneTabs: View {
                 PhoneMoviePlayerView(movie: movie).environment(model)
             }
         }
-        .sheet(isPresented: $model.showRemote, onDismiss: { model.pointer.disconnect() }) {
+        .sheet(isPresented: Binding(get: { model.showRemote && sizeClass != .regular }, set: { model.showRemote = $0 }),
+               onDismiss: { model.pointer.disconnect() }) {
             PhoneRemoteView().environment(model)
+        }
+        // Wide screens (the open iPhone Duo): full screen, so the remote and the TV's now-playing sit side by side.
+        .background {
+            Color.clear.fullScreenCover(isPresented: Binding(get: { model.showRemote && sizeClass == .regular }, set: { model.showRemote = $0 }),
+                                        onDismiss: { model.pointer.disconnect() }) {
+                PhoneRemoteView().environment(model)
+            }
         }
         // Sits just above the floating tab bar, like a music mini-player.
         .overlay(alignment: .bottom) { CastingBar().padding(.bottom, 66) }

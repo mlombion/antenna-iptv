@@ -917,6 +917,7 @@ final class AppModel {
         default: section = .live
         }
         if d.bool(forKey: "AntennaDevSearch") { showSearch = true }
+        if d.bool(forKey: "AntennaDevRemote") { showRemote = true }
         if let f = d.string(forKey: "AntennaDevFilter") { filter = f }
         // -AntennaDevPlaylist <link>: also add a playlist source and show it.
         if let link = d.string(forKey: "AntennaDevPlaylist") { await addPlaylist(name: "Test playlist", link: link) }

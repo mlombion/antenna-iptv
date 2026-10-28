@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Full-screen player. Tap shows the controls; swipe up or down changes channel;
 /// double-tap the left or right side to rewind or skip 10 seconds.
+/// On the open iPhone Duo it becomes two pages (Stadium), and standing half-folded the Tabletop layout.
 struct PhonePlayerView: View {
     @Environment(AppModel.self) private var model
     @State private var showUI = true
@@ -10,11 +11,34 @@ struct PhonePlayerView: View {
     @State private var showList = false
     @State private var skipFlash: (text: String, leading: Bool)?
     @State private var flashTask: Task<Void, Never>?
+    /// The Tabletop layout, asked for with the Stand button (the Duo's inner screen, held with the fold across).
+    @AppStorage("duoStand") private var stand = false
 
     private var player: PlayerController { model.player }
 
     var body: some View {
         GeometryReader { geo in
+            switch DuoPosture.of(geo.size, stand: stand) {
+            case .open: DuoStadiumPlayer()
+            case .tabletop: DuoTabletopPlayer { stand = false }
+            case .phone: phoneLayout(geo)
+            }
+        }
+        .devDuoFrame()
+        .foregroundStyle(.white)
+        .statusBarHidden(!showUI)
+        .persistentSystemOverlays(.hidden)
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            poke()
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onChange(of: player.isBehindLive) { poke() }
+        .sheet(isPresented: $showList) { channelSheet }
+        .animation(.easeOut(duration: 0.2), value: showUI)
+    }
+
+    private func phoneLayout(_ geo: GeometryProxy) -> some View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 VideoSurface(player: player).ignoresSafeArea()
@@ -48,7 +72,7 @@ struct PhonePlayerView: View {
                         .allowsHitTesting(false)
                 }
 
-                controls
+                controls(canStand: DuoPosture.canStand(geo.size))
                     .opacity(showUI ? 1 : 0)
                     .allowsHitTesting(showUI)
 
@@ -65,18 +89,6 @@ struct PhonePlayerView: View {
                         .allowsHitTesting(false)
                 }
             }
-        }
-        .foregroundStyle(.white)
-        .statusBarHidden(!showUI)
-        .persistentSystemOverlays(.hidden)
-        .onAppear {
-            UIApplication.shared.isIdleTimerDisabled = true
-            poke()
-        }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-        .onChange(of: player.isBehindLive) { poke() }
-        .sheet(isPresented: $showList) { channelSheet }
-        .animation(.easeOut(duration: 0.2), value: showUI)
     }
 
     // MARK: Gestures
@@ -101,7 +113,7 @@ struct PhonePlayerView: View {
 
     // MARK: Controls
 
-    private var controls: some View {
+    private func controls(canStand: Bool) -> some View {
         ZStack {
             LinearGradient(colors: [.black.opacity(0.7), .clear, .clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
@@ -114,6 +126,11 @@ struct PhonePlayerView: View {
                         Text(ch.displayName).font(.system(size: 15, weight: .semibold)).lineLimit(1)
                     }
                     Spacer()
+                    if canStand {
+                        // Half-fold the Duo and stand it: picture up top, controls on the table half.
+                        roundButton("rectangle.split.1x2", size: 16) { stand = true }
+                            .accessibilityLabel("Stand mode")
+                    }
                     roundButton("pip.enter", size: 16) { model.enterPiP() }
                     roundButton("list.bullet", size: 16) { showList = true }
                     if let ch = model.playing {

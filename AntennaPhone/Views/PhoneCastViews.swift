@@ -146,6 +146,7 @@ struct CastingBar: View {
 struct CastRemote: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.embeddedCastRemote) private var embedded
     @State private var showChannels = false
     @State private var dragFraction: Double?
 
@@ -241,7 +242,7 @@ struct CastRemote: View {
                     }
                     Button(role: .destructive) {
                         model.stopCasting(resumeHere: false)
-                        dismiss()
+                        if !embedded { dismiss() }
                     } label: {
                         Label("Stop on TV", systemImage: "stop.fill")
                             .frame(maxWidth: .infinity, minHeight: 46)
@@ -352,6 +353,7 @@ struct CastRemote: View {
 private struct VodRemote: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.embeddedCastRemote) private var embedded
     let vod: CastManager.Status.Vod
     @State private var dragFraction: Double?
 
@@ -413,7 +415,7 @@ private struct VodRemote: View {
 
                 Button(role: .destructive) {
                     model.stopCasting(resumeHere: false)
-                    dismiss()
+                    if !embedded { dismiss() }
                 } label: {
                     Label("Stop on TV", systemImage: "stop.fill")
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -499,4 +501,9 @@ private struct VodRemote: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+extension EnvironmentValues {
+    /// The TV remote shown as a page of the open iPhone Duo (not a sheet): stopping doesn't close it.
+    @Entry var embeddedCastRemote = false
 }

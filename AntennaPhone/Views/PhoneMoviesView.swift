@@ -1,35 +1,66 @@
 import SwiftUI
 
 /// Movies & Series: the Stremio library and add-ons. Pick a source and it plays on an Antenna TV;
-/// this phone is the remote.
+/// this phone is the remote. On the open iPhone Duo: browse on the left page, the title on the right.
 struct PhoneMoviesView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
+    /// The open Duo's right page: the title picked on the left page.
+    @State private var rightPage = NavigationPath()
 
     var body: some View {
         let s = model.stremio
-        NavigationStack {
-            Group {
-                if !s.signedIn {
-                    StremioSignInView()
-                } else if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    searchResults
-                } else {
-                    board
+        GeometryReader { geo in
+            if s.signedIn, DuoPosture.of(geo.size) == .open {
+                // Titles open on the right page; the left page (rows, "See all" grids, search) keeps your place.
+                TwoPages {
+                    NavigationStack { browser }
+                } right: {
+                    NavigationStack(path: $rightPage) {
+                        DuoPickATitle()
+                            .navigationDestination(for: StremioMeta.self) { TitleView(preview: $0) }
+                    }
                 }
+                .environment(\.openTitle) { meta in
+                    var path = NavigationPath()
+                    path.append(meta)
+                    rightPage = path
+                }
+                #if DEBUG
+                // Test runs: -AntennaDevOpenTitle <id> opens a library title on the right page.
+                .onChange(of: s.libraryItems.count) { _, _ in
+                    if rightPage.isEmpty, let id = UserDefaults.standard.string(forKey: "AntennaDevOpenTitle"),
+                       let item = s.libraryItem(id) { rightPage.append(item.meta) }
+                }
+                #endif
+            } else {
+                NavigationStack { browser }
             }
-            .background(Theme.bg)
-            .navigationTitle("Movies & Series")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: StremioMeta.self) { TitleView(preview: $0) }
-            .navigationDestination(for: MovieGrid.self) { PhoneMovieGridView(grid: $0, store: s) }
-            .modifier(SearchIfSignedIn(signedIn: s.signedIn, query: $query))
-            .onChange(of: query) { _, q in s.search(q) }
         }
         .task(id: s.signedIn) {
             s.hideAdult = model.settings.hideAdult
             if s.signedIn { await s.refresh() }
         }
+    }
+
+    private var browser: some View {
+        let s = model.stremio
+        return Group {
+            if !s.signedIn {
+                StremioSignInView()
+            } else if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                searchResults
+            } else {
+                board
+            }
+        }
+        .background(Theme.bg)
+        .navigationTitle("Movies & Series")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(for: StremioMeta.self) { TitleView(preview: $0) }
+        .navigationDestination(for: MovieGrid.self) { PhoneMovieGridView(grid: $0, store: s) }
+        .modifier(SearchIfSignedIn(signedIn: s.signedIn, query: $query))
+        .onChange(of: query) { _, q in s.search(q) }
     }
 
     private var board: some View {
@@ -42,7 +73,7 @@ struct PhoneMoviesView: View {
                 if !s.continueWatching.isEmpty {
                     shelf("Continue watching", source: nil, seeAll: .continueWatching) {
                         ForEach(s.continueWatching) { item in
-                            NavigationLink(value: item.meta) {
+                            TitleLink(meta: item.meta) {
                                 Poster(meta: item.meta, subtitle: item.episodeLabel ?? item.minutesLeft.map { "\($0) min left" }, progress: item.progress)
                             }
                         }
@@ -51,7 +82,7 @@ struct PhoneMoviesView: View {
                 if !s.libraryItems.isEmpty {
                     shelf("Your library", source: nil, seeAll: .library) {
                         ForEach(s.libraryItems.prefix(60)) { item in
-                            NavigationLink(value: item.meta) { Poster(meta: item.meta, subtitle: nil, progress: nil) }
+                            TitleLink(meta: item.meta) { Poster(meta: item.meta, subtitle: nil, progress: nil) }
                         }
                     }
                 }
@@ -79,7 +110,7 @@ struct PhoneMoviesView: View {
                     case .loaded(let metas):
                         shelf("\(catalog.name) · \(typeLabel(catalog.type))", source: addon.name,
                               seeAll: .search(addonURL: addon.transportURL, catalog: catalog, query: query)) {
-                            ForEach(metas) { m in NavigationLink(value: m) { Poster(meta: m, subtitle: m.releaseInfo, progress: nil) } }
+                            ForEach(metas) { m in TitleLink(meta: m) { Poster(meta: m, subtitle: m.releaseInfo, progress: nil) } }
                         }
                     case .loading:
                         HStack(spacing: 10) { ProgressView(); Text("\(addon.name) is looking…").foregroundStyle(Theme.muted) }.padding(.horizontal, 16)
@@ -142,7 +173,7 @@ private struct CatalogShelf: View {
             case .loaded(let metas):
                 shelf("\(catalog.name) · \(typeLabel(catalog.type))", source: addon.name,
                       seeAll: .catalog(addonURL: addon.transportURL, catalog: catalog)) {
-                    ForEach(metas) { m in NavigationLink(value: m) { Poster(meta: m, subtitle: m.releaseInfo, progress: nil) } }
+                    ForEach(metas) { m in TitleLink(meta: m) { Poster(meta: m, subtitle: m.releaseInfo, progress: nil) } }
                 }
             case .failed:
                 EmptyView()
@@ -231,7 +262,7 @@ private struct PhoneMovieGridView: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: 12, alignment: .top), count: columns),
                               alignment: .leading, spacing: 18) {
                         ForEach(shown) { e in
-                            NavigationLink(value: e.meta) { Poster(meta: e.meta, subtitle: e.subtitle, progress: e.progress, width: width) }
+                            TitleLink(meta: e.meta) { Poster(meta: e.meta, subtitle: e.subtitle, progress: e.progress, width: width) }
                                 .onAppear { if e.id == shown.last?.id { items.loadMore() } }
                         }
                     }
@@ -579,4 +610,24 @@ private struct SourceRow: View {
         .opacity(stream.playable ? 1 : 0.5)
         .contentShape(Rectangle())
     }
+}
+
+/// Opens a title: pushed on a phone, on the right page of the open iPhone Duo.
+struct TitleLink<Label: View>: View {
+    @Environment(\.openTitle) private var openTitle
+    let meta: StremioMeta
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        if let openTitle {
+            Button { openTitle(meta) } label: { label }.buttonStyle(.plain)
+        } else {
+            NavigationLink(value: meta) { label }
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Set on the open iPhone Duo, where a picked title opens on the other page instead of being pushed.
+    @Entry var openTitle: ((StremioMeta) -> Void)? = nil
 }

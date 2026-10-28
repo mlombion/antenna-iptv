@@ -18,6 +18,25 @@ struct PhoneRemoteView: View {
     private var pointer: PointerClient { model.pointer }
 
     var body: some View {
+        GeometryReader { geo in
+            if DuoPosture.of(geo.size) == .open {
+                // Open Duo: what's on the TV on the left page, the remote on the right.
+                TwoPages { DuoTVNowPlaying() } right: { remote }
+            } else {
+                remote
+            }
+        }
+        .devDuoFrame()
+        .preferredColorScheme(.dark)
+        .onAppear { model.cast.startBrowsing(); reconnect() }
+        .onChange(of: model.cast.devices) { _, _ in if pointer.device == nil { reconnect() } }
+        // Once the remote reaches a TV, show what it's playing in the casting bar too.
+        .onChange(of: pointer.state) { _, state in
+            if state == .connected, let tv = pointer.device { Task { await model.cast.rejoin(tv) } }
+        }
+    }
+
+    private var remote: some View {
         NavigationStack {
             VStack(spacing: 14) {
                 tvPicker
@@ -67,13 +86,6 @@ struct PhoneRemoteView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
             .sheet(isPresented: $showKeyboard) { KeyboardSheet(pointer: pointer) }
-        }
-        .preferredColorScheme(.dark)
-        .onAppear { model.cast.startBrowsing(); reconnect() }
-        .onChange(of: model.cast.devices) { _, _ in if pointer.device == nil { reconnect() } }
-        // Once the remote reaches a TV, show what it's playing in the casting bar too.
-        .onChange(of: pointer.state) { _, state in
-            if state == .connected, let tv = pointer.device { Task { await model.cast.rejoin(tv) } }
         }
     }
 
