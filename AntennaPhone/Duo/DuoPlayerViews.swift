@@ -6,15 +6,19 @@ import SwiftUI
 /// the live guide on the right page, so you can look for something else without leaving the game.
 struct DuoStadiumPlayer: View {
     @Environment(AppModel.self) private var model
+    /// Fills the whole inner screen with the picture (the full-screen player); its button brings this back.
+    let fullScreen: () -> Void
     private var player: PlayerController { model.player }
 
     var body: some View {
         TwoPages {
             VStack(alignment: .leading, spacing: 14) {
-                DuoPlayerTopBar()
+                DuoPlayerTopBar(fullScreen: fullScreen)
                 DuoVideo()
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .onTapGesture(count: 2, perform: fullScreen)
+                    .simultaneousGesture(MagnifyGesture().onEnded { if $0.magnification > 1.15 { fullScreen() } })
                 if let ch = model.playing { DuoNowInfo(channel: ch) }
                 if let t = player.timeline {
                     RewindBar(timeline: t, live: !player.isBehindLive) { player.seek(to: $0) }
@@ -70,65 +74,175 @@ struct DuoLiveGuide: View {
 
 // MARK: - Half-folded: Tabletop
 
-/// The live player standing half-folded on a table: the picture on the upper half, a control deck on the
-/// flat half (rewind, big buttons, a channel strip), so a hand never covers the picture.
+/// The live player standing half-folded on a table: the picture fills the upper half, and the flat half is a deck
+/// of big tiles that starts well clear of the hinge. After a few seconds untouched the deck fades and the flat half
+/// goes dark, so nothing glows under the picture; a tap on either half brings it back.
 struct DuoTabletopPlayer: View {
     @Environment(AppModel.self) private var model
     let layFlat: () -> Void
+    @State private var showDeck = true
+    @State private var hideTask: Task<Void, Never>?
     private var player: PlayerController { model.player }
 
     var body: some View {
         GeometryReader { geo in
             let half = geo.size.height / 2
             VStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    DuoVideo()
-                        .frame(height: min(geo.size.width * 9 / 16, half - 64))
-                    HStack(spacing: 12) {
-                        if let ch = model.playing {
-                            let sched = model.schedule(for: ch)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(sched.current?.title ?? ch.displayName).font(.system(size: 20, weight: .heavy)).lineLimit(1)
-                                Text(ch.displayName).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 8)
-                        DuoRoundButton(symbol: "pip.enter", label: "Picture in picture") { model.enterPiP() }
-                        DuoRoundButton(symbol: "chevron.down", label: "Close the player") { model.stopPlaying() }
-                    }
-                    .padding(.horizontal, 20)
-                    .frame(maxHeight: .infinity)
-                }
-                .frame(height: half)
-                .background(Color.black)
+                DuoVideo()
+                    .frame(height: half)
+                    .contentShape(Rectangle())
+                    .onTapGesture { showDeck ? hideDeck() : poke() }
+                    // Pinch out: the picture fills the upper half; pinch in: it fits again.
+                    .simultaneousGesture(MagnifyGesture().onEnded { v in
+                        if v.magnification > 1.15 { player.fillsScreen = true }
+                        else if v.magnification < 0.87 { player.fillsScreen = false }
+                    })
 
-                VStack(spacing: 18) {
-                    if let t = player.timeline {
-                        RewindBar(timeline: t, live: !player.isBehindLive) { player.seek(to: $0) }
-                    }
-                    DuoTransport(big: true)
-                    DuoChannelStrip()
-                    Spacer(minLength: 0)
-                    HStack(spacing: 12) {
-                        PlayOnTVButton()
-                        Spacer()
-                        // When the hinge put us here, unfolding the phone is how to leave.
-                        if !DuoHinge.shared.halfFolded {
-                            Button(action: layFlat) {
-                                Label("Lay flat", systemImage: "rectangle")
-                            }
-                            .buttonStyle(PillButtonStyle())
-                        }
-                    }
-                }
-                .padding(.horizontal, 22)
-                .padding(.top, 22)
-                .padding(.bottom, 12)
-                .frame(height: half)
-                .background(Theme.surface)
+                deck
+                    .opacity(showDeck ? 1 : 0)
+                    .allowsHitTesting(showDeck)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: half)
+                    .background(Color.black)
+                    .contentShape(Rectangle())
+                    .onTapGesture { showDeck ? hideDeck() : poke() }
+                    // Scrubbing and swiping the channel strip count as use too.
+                    .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in poke() })
             }
         }
-        .background(Theme.bg)
+        .background(Color.black)
+        .animation(.easeOut(duration: 0.35), value: showDeck)
+        .onAppear { poke() }
+        .onDisappear { hideTask?.cancel() }
+        .onChange(of: player.state) { poke() }
+    }
+
+    private var deck: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                tile("xmark", label: "Close the player", size: 17) { model.stopPlaying() }
+                    .frame(width: 56)
+                nowPlaying
+                tile("pip.enter", label: "Picture in picture", size: 17) { model.enterPiP() }
+                    .frame(width: 56)
+                if let ch = model.playing {
+                    tile(model.isFavorite(ch) ? "star.fill" : "star",
+                         label: model.isFavorite(ch) ? "Remove from favorites" : "Add to favorites", size: 17) {
+                        model.toggleFavorite(ch)
+                    }
+                    .frame(width: 56)
+                }
+            }
+            .frame(height: 52)
+
+            HStack(spacing: 10) {
+                if player.canRewind {
+                    tile("gobackward.30", label: "Back 30 seconds", size: 24) { player.seek(by: -30) }
+                        .frame(width: 112)
+                }
+                tile(player.state == .paused ? "play.fill" : "pause.fill",
+                     label: player.state == .paused ? "Play" : "Pause", size: 32, prominent: true) { player.togglePause() }
+                if player.canRewind {
+                    tile("goforward.30", label: "Forward 30 seconds", size: 24) { player.seek(by: 30) }
+                        .frame(width: 112)
+                        .disabled(!player.isBehindLive)
+                        .opacity(player.isBehindLive ? 1 : 0.4)
+                }
+            }
+            .frame(height: 76)
+
+            if let t = player.timeline {
+                HStack(spacing: 12) {
+                    RewindBar(timeline: t, live: !player.isBehindLive) { player.seek(to: $0); poke() }
+                    if player.isBehindLive {
+                        Button { player.goLive(); poke() } label: {
+                            HStack(spacing: 6) {
+                                Circle().fill(Theme.live).frame(width: 7, height: 7)
+                                Text("Live").font(.system(size: 13.5, weight: .bold))
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: 36)
+                            .background(.white.opacity(0.09), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Back to live")
+                    }
+                }
+                .padding(.horizontal, 4)
+                .frame(height: 40)
+            }
+
+            DuoChannelStrip()
+
+            HStack(spacing: 12) {
+                PlayOnTVButton()
+                Spacer()
+                // When the hinge put us here, unfolding the phone is how to leave.
+                if !DuoHinge.shared.halfFolded {
+                    Button { layFlat() } label: {
+                        Label("Lay flat", systemImage: "rectangle")
+                    }
+                    .buttonStyle(PillButtonStyle())
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 28)   // Keeps every control clear of the hinge.
+        .padding(.bottom, 14)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// What's on: the channel's logo, the programme and the channel name, in one wide tile.
+    @ViewBuilder private var nowPlaying: some View {
+        HStack(spacing: 10) {
+            if let ch = model.playing {
+                ChannelLogo(channel: ch, width: 40, height: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.schedule(for: ch).current?.title ?? ch.displayName)
+                        .font(.system(size: 14.5, weight: .bold)).lineLimit(1)
+                    Text(ch.displayName).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func tile(_ symbol: String, label: String, size: CGFloat, prominent: Bool = false,
+                      action: @escaping () -> Void) -> some View {
+        Button { action(); poke() } label: {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(prominent ? Theme.accentInk : Theme.fg)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(prominent ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.white.opacity(0.09)),
+                            in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    /// Shows the deck and starts the clock again. It only fades while the channel is actually playing.
+    private func poke() {
+        showDeck = true
+        hideTask?.cancel()
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "AntennaDevKeepControls") { return }
+        #endif
+        hideTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, player.state == .playing else { return }
+            showDeck = false
+        }
+    }
+
+    private func hideDeck() {
+        guard player.state == .playing else { return }
+        hideTask?.cancel()
+        showDeck = false
     }
 }
 
@@ -205,14 +319,28 @@ struct DuoVideo: View {
                 }
                 .padding(18)
             }
+            // Why picture in picture didn't start, on the picture where it was asked for.
+            if let notice = player.pipNotice {
+                Text(notice)
+                    .font(.system(size: 13, weight: .medium))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(14)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
         }
         .foregroundStyle(.white)
+        .animation(.easeOut(duration: 0.2), value: player.pipNotice)
     }
 }
 
-/// Close, the channel, picture in picture and favourite, above the video on the left page.
+/// Close, the channel, full screen, picture in picture and favourite, above the video on the left page.
 struct DuoPlayerTopBar: View {
     @Environment(AppModel.self) private var model
+    let fullScreen: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -222,6 +350,7 @@ struct DuoPlayerTopBar: View {
                 Text(ch.displayName).font(.system(size: 15, weight: .semibold)).lineLimit(1)
             }
             Spacer(minLength: 8)
+            DuoRoundButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Full screen", action: fullScreen)
             DuoRoundButton(symbol: "pip.enter", label: "Picture in picture") { model.enterPiP() }
             if let ch = model.playing {
                 DuoRoundButton(symbol: model.isFavorite(ch) ? "star.fill" : "star",

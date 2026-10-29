@@ -104,6 +104,8 @@ final class PlayerController: NSObject {
     /// A stream that never started gets one quick retry; one that drops mid-show gets three.
     @ObservationIgnored private var hasPlayed = false
     @ObservationIgnored private var openedAt = Date.distantPast
+    /// When sound started while the picture was still missing (waiting for the stream's next keyframe).
+    @ObservationIgnored private var soundSince: Date?
     /// True until the current channel shows its first frame; the view hides the previous channel's last frame meanwhile.
     private(set) var isSwitching = false
     private(set) var timeline: Timeline?
@@ -121,6 +123,12 @@ final class PlayerController: NSObject {
     @ObservationIgnored var onPiP: ((PiPEvent) -> Void)?
     /// Shown briefly when picture in picture can't start on the current channel.
     private(set) var pipNotice: String?
+
+    /// Fill the video's space edge to edge, cutting off what doesn't fit, instead of fitting with black bars.
+    /// The surface does it by making the video view larger than its space and clipping it, never by asking VLC to
+    /// crop: changing VLC's crop mid-stream rebuilds its video pipeline, which froze live channels for seconds
+    /// and left their sound out of sync for good.
+    var fillsScreen = false
 
     #if os(iOS)
     // Picture in picture on iPhone needs Apple's player. It takes over from VLC at the same moment,
@@ -176,6 +184,19 @@ final class PlayerController: NSObject {
         NotificationCenter.default.addObserver(forName: terminate, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.relay?.stop(waitUntilDone: true) }
         }
+        #if os(iOS)
+        // iOS can interrupt the sound (a call, Siri, or the phone moving the app between its screens), and VLC
+        // doesn't start it again by itself. Pick up where we were once the interruption is over.
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let began = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .began
+            MainActor.assumeIsolated { self?.audioInterruption(began: began) }
+        }
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
+            let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
+            let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.rawValue).joined(separator: ", ")
+            AppLog.write("audio: route changed (reason \(reason)), now \(outputs)")
+        }
+        #endif
         // VLC's delegate callbacks are not reliable for every stream type, so also check twice a second.
         monitorTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -216,7 +237,19 @@ final class PlayerController: NSObject {
 
     /// With the rewind buffer, pause holds the picture and resumes where you stopped.
     /// Without it, live TV can't really pause, so resuming jumps back to the live point.
+    #if os(iOS)
+    private func audioInterruption(began: Bool) {
+        AppLog.write("audio: interruption \(began ? "began" : "ended") while \(state)")
+        guard !began else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        // Only resume what was playing; a channel the person paused stays paused.
+        guard state == .playing else { return }
+        if usesSystemPlayer { av?.play() } else { mp.play() }
+    }
+    #endif
+
     func togglePause() {
+        AppLog.write("player: \(state == .paused ? "resume" : "pause") tapped")
         #if os(iOS)
         if usesSystemPlayer, let av {
             if state == .paused { av.play(); state = .playing } else { av.pause(); state = .paused; followingLive = false }
@@ -394,6 +427,7 @@ final class PlayerController: NSObject {
         if let ref = current.options.referrer { media.addOption(":http-referrer=\(ref)") }
         mp.media = media
         openedAt = Date()
+        soundSince = nil
         mp.play()
         applyVolume()
         timeoutTask?.cancel()
@@ -499,8 +533,21 @@ final class PlayerController: NSObject {
         default:
             break
         }
-        if state == .opening, mp.isPlaying, mp.hasVideoOut || mp.time.intValue > 0 {
+        // Sound can start well before the picture: a live stream joined between keyframes shows nothing until the
+        // next one. Keep the loading veil up until there's a picture, rather than a black screen with sound. Sound
+        // proves the channel is alive, so the open timeout stops; a channel without video (radio) counts after 6 s.
+        var soundOnly = false
+        if state == .opening, mp.isPlaying, !mp.hasVideoOut, mp.time.intValue > 0 {
+            if soundSince == nil { soundSince = Date(); timeoutTask?.cancel() }
+            soundOnly = Date().timeIntervalSince(soundSince ?? Date()) > 6
+        }
+        if state == .opening, mp.isPlaying, mp.hasVideoOut || soundOnly {
             state = .playing
+            if let soundSince {
+                let view = "video view \(videoView.window != nil ? "on screen" : "off screen") \(Int(videoView.bounds.width))×\(Int(videoView.bounds.height))"
+                AppLog.write(String(format: "player: %@ %.1fs after the sound (%@)", soundOnly ? "no picture" : "picture",
+                                    Date().timeIntervalSince(soundSince), view))
+            }
             hasPlayed = true
             isSwitching = false
             if relay != nil, anchorWall == nil { anchorWall = Date() }
@@ -638,7 +685,10 @@ extension PlayerController: AVPictureInPictureControllerDelegate {
                 av?.play()
             }
         case .failed:
-            AppLog.write("pip: Apple player failed: \(item.error?.localizedDescription ?? "unknown")")
+            AppLog.write("pip: Apple player failed: \(item.error?.localizedDescription ?? "unknown") (\(codecSummary))")
+            // CoreMedia 'fmt?': Apple's player can't play this channel's format (MP2 sound, for one). Trying again
+            // won't change that, and each try builds an Apple player beside VLC while it plays.
+            if (item.error as NSError?)?.code == 1718449215 { handoffAttempts = 3 }
             if usesSystemPlayer { fallBackToVLC() } else { pipUnavailable("This channel can't play in picture in picture.") }
         default:
             break
@@ -649,7 +699,11 @@ extension PlayerController: AVPictureInPictureControllerDelegate {
     func pollSystemPlayer() -> Bool {
         guard let av else { return false }
         if !usesSystemPlayer {
-            if av.timeControlStatus == .playing, av.currentItem?.currentDate() != nil { completeSwitch() }
+            // Wait for a picture too: Apple's player plays sound first and shows video from the next keyframe,
+            // and stopping VLC before then leaves a black screen with sound.
+            if av.timeControlStatus == .playing, av.currentItem?.currentDate() != nil, avLayer?.isReadyForDisplay == true {
+                completeSwitch()
+            }
             return false
         }
         switch av.timeControlStatus {
@@ -684,6 +738,19 @@ extension PlayerController: AVPictureInPictureControllerDelegate {
         state = .playing
         AppLog.write("pip: Apple player took over")
         tryStartPiP()
+    }
+
+    /// The channel's codecs as VLC sees them ("video h264, audio mp4a"), for telling why Apple's player refused it.
+    private var codecSummary: String {
+        let tracks = (mp.media?.tracksInformation as? [[String: Any]]) ?? []
+        let parts = tracks.compactMap { info -> String? in
+            guard let type = info[VLCMediaTracksInformationType] as? String,
+                  let codec = (info[VLCMediaTracksInformationCodec] as? NSNumber)?.uint32Value else { return nil }
+            // VLC packs a fourcc first character lowest.
+            let name = String(bytes: (0..<4).map { UInt8(truncatingIfNeeded: codec >> ($0 * 8)) }, encoding: .ascii) ?? "\(codec)"
+            return "\(type) \(name.trimmingCharacters(in: .whitespaces))"
+        }
+        return parts.isEmpty ? "codecs unknown" : parts.joined(separator: ", ")
     }
 
     private func tryStartPiP() {

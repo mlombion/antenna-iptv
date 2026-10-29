@@ -49,25 +49,61 @@ final class PhonePiPPresenter: PiPPresenting, MoviePiPPresenting {
 }
 
 /// Hosts the shared VLC video view inside SwiftUI.
+///
+/// The video goes to the surface that most recently came on screen. While SwiftUI swaps one layout for another
+/// (rotating, folding, full screen) two surfaces are briefly alive, and which was made last says nothing about
+/// which is showing. VLC must draw into a view that's on screen, or it plays sound over a black picture.
 struct VideoSurface: UIViewRepresentable {
     let player: PlayerController
 
-    func makeUIView(context: Context) -> UIView {
-        let host = UIView()
+    func makeUIView(context: Context) -> VideoSurfaceHost {
+        let host = VideoSurfaceHost()
         host.backgroundColor = .black
-        attach(to: host)
+        host.clipsToBounds = true
+        host.video = player.videoView
         return host
     }
 
-    func updateUIView(_ host: UIView, context: Context) {
-        if player.videoView.superview !== host { attach(to: host) }
+    func updateUIView(_ host: VideoSurfaceHost, context: Context) {
+        host.video = player.videoView
+        // Until the picture's size is known, fill as if it were 16:9, the usual shape.
+        host.fill = player.fillsScreen ? (player.videoSize == .zero ? CGSize(width: 16, height: 9) : player.videoSize) : nil
+        // Claim the video if it was left in a surface that's gone from the screen.
+        if host.window != nil, player.videoView.window == nil { host.attach() }
+    }
+}
+
+final class VideoSurfaceHost: UIView {
+    weak var video: UIView?
+    /// The picture's size when it should fill this surface edge to edge; nil fits it whole.
+    var fill: CGSize? {
+        didSet { if fill != oldValue { setNeedsLayout() } }
     }
 
-    private func attach(to host: UIView) {
-        let v = player.videoView
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { attach() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let v = video, v.superview === self { v.frame = videoFrame }
+    }
+
+    func attach() {
+        guard let v = video, v.superview !== self else { return }
         v.removeFromSuperview()
-        v.frame = host.bounds
-        v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        host.addSubview(v)
+        v.autoresizingMask = []
+        v.frame = videoFrame
+        addSubview(v)
+    }
+
+    /// VLC fits the picture inside the video view. To fill, give the view the picture's shape, just big enough to
+    /// cover this surface, centred; the parts outside are clipped away.
+    private var videoFrame: CGRect {
+        guard let fill, fill.width > 0, fill.height > 0, bounds.width > 0, bounds.height > 0 else { return bounds }
+        let scale = max(bounds.width / fill.width, bounds.height / fill.height)
+        let size = CGSize(width: fill.width * scale, height: fill.height * scale)
+        return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
     }
 }

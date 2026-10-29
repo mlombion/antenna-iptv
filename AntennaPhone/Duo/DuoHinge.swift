@@ -22,8 +22,17 @@ struct HingeWatcher: UIViewRepresentable {
         view.isUserInteractionEnabled = false
         #if compiler(>=6.4)   // Xcode 27 and later know the hinge.
         if #available(iOS 27.1, *) {
+            var logged: (status: Int, degrees: Int)?
             view.addInteraction(UIHingeInteraction { _, update in
                 DuoHinge.shared.update(halfFolded: update.hinge?.status == .partiallyOpen)
+                // For working out postures such as the tent: the status, and the angle in 15° steps.
+                if let hinge = update.hinge {
+                    let now = (hinge.status.rawValue, Int((hinge.angle * 180 / .pi / 15).rounded()) * 15)
+                    if logged.map({ $0 != now }) ?? true {
+                        logged = now
+                        AppLog.write("hinge: status \(now.0) (1 closed, 2 partly open, 3 open), about \(now.1)°")
+                    }
+                }
             })
         }
         #endif

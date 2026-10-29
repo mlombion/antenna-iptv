@@ -13,18 +13,36 @@ struct PhonePlayerView: View {
     @State private var flashTask: Task<Void, Never>?
     /// The Tabletop layout, asked for with the Stand button (the Duo's inner screen, held with the fold across).
     @AppStorage("duoStand") private var stand = false
+    /// On the open Duo: the picture over the whole inner screen instead of Stadium's video and live guide.
+    @State private var duoFullScreen = false
+    /// The size the layout is chosen from. When the Duo moves the app between its screens, iOS walks it through
+    /// several in-between sizes in a second or two; choosing a layout for each one rebuilt the screen five times.
+    /// The current layout stretches until the size holds still for a moment, then the right one takes over once.
+    @State private var settledSize: CGSize?
+    @State private var settleTask: Task<Void, Never>?
 
     private var player: PlayerController { model.player }
 
     var body: some View {
         GeometryReader { geo in
             // Half-folding the Duo turns on Tabletop by itself; the Stand button does it on demand.
-            switch DuoPosture.of(geo.size, stand: stand || DuoHinge.shared.halfFolded) {
-            case .open: DuoStadiumPlayer()
+            switch DuoPosture.of(settledSize ?? geo.size, stand: stand || DuoHinge.shared.halfFolded) {
+            case .open:
+                if duoFullScreen {
+                    phoneLayout(geo, exitFullScreen: { duoFullScreen = false })
+                } else {
+                    DuoStadiumPlayer { duoFullScreen = true }
+                }
             case .tabletop: DuoTabletopPlayer { stand = false }
             case .phone: phoneLayout(geo)
             }
         }
+        // Which screen the player is on (cover or inner, and which way up) as the phone is folded.
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            AppLog.write("player: screen \(Int(size.width))×\(Int(size.height)) pt, hinge half-folded: \(DuoHinge.shared.halfFolded)")
+            settle(on: size)
+        }
+        .onDisappear { settleTask?.cancel() }
         .background(HingeWatcher())
         .devDuoFrame()
         .foregroundStyle(.white)
@@ -40,12 +58,13 @@ struct PhonePlayerView: View {
         .animation(.easeOut(duration: 0.2), value: showUI)
     }
 
-    private func phoneLayout(_ geo: GeometryProxy) -> some View {
+    /// `exitFullScreen`: shown on the open Duo, where this is the full-screen choice and Stadium is the way back.
+    private func phoneLayout(_ geo: GeometryProxy, exitFullScreen: (() -> Void)? = nil) -> some View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 VideoSurface(player: player).ignoresSafeArea()
 
-                gestureLayer(width: geo.size.width)
+                gestureLayer(width: geo.size.width, exitFullScreen: exitFullScreen)
 
                 if player.state == .opening {
                     ZStack {
@@ -74,7 +93,7 @@ struct PhonePlayerView: View {
                         .allowsHitTesting(false)
                 }
 
-                controls(canStand: DuoPosture.canStand(geo.size))
+                controls(canStand: DuoPosture.canStand(geo.size), exitFullScreen: exitFullScreen)
                     .opacity(showUI ? 1 : 0)
                     .allowsHitTesting(showUI)
 
@@ -95,7 +114,9 @@ struct PhonePlayerView: View {
 
     // MARK: Gestures
 
-    private func gestureLayer(width: CGFloat) -> some View {
+    /// Pinch out fills the screen with the picture (its edges cut off); pinch in fits it again, and on the open Duo a
+    /// further pinch in goes back to the picture beside the live guide.
+    private func gestureLayer(width: CGFloat, exitFullScreen: (() -> Void)?) -> some View {
         Color.clear
             .contentShape(Rectangle())
             .ignoresSafeArea()
@@ -111,11 +132,22 @@ struct PhonePlayerView: View {
                 model.zap(v.translation.height < 0 ? 1 : -1)
                 poke()
             })
+            .simultaneousGesture(MagnifyGesture().onEnded { v in
+                if v.magnification > 1.15 {
+                    withAnimation(.easeOut(duration: 0.25)) { player.fillsScreen = true }
+                } else if v.magnification < 0.87 {
+                    if player.fillsScreen {
+                        withAnimation(.easeOut(duration: 0.25)) { player.fillsScreen = false }
+                    } else {
+                        exitFullScreen?()
+                    }
+                }
+            })
     }
 
     // MARK: Controls
 
-    private func controls(canStand: Bool) -> some View {
+    private func controls(canStand: Bool, exitFullScreen: (() -> Void)?) -> some View {
         ZStack {
             LinearGradient(colors: [.black.opacity(0.7), .clear, .clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
@@ -132,6 +164,11 @@ struct PhonePlayerView: View {
                         // Half-fold the Duo and stand it: picture up top, controls on the table half.
                         roundButton("rectangle.split.1x2", size: 16) { stand = true }
                             .accessibilityLabel("Stand mode")
+                    }
+                    if let exitFullScreen {
+                        // Back to the picture on the left page and the live guide on the right.
+                        roundButton("arrow.down.right.and.arrow.up.left", size: 16, action: exitFullScreen)
+                            .accessibilityLabel("Exit full screen")
                     }
                     roundButton("pip.enter", size: 16) { model.enterPiP() }
                     roundButton("list.bullet", size: 16) { showList = true }
@@ -259,6 +296,16 @@ struct PhonePlayerView: View {
     }
 
     // MARK: Helpers
+
+    private func settle(on size: CGSize) {
+        settleTask?.cancel()
+        guard settledSize != nil else { settledSize = size; return }
+        settleTask = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            settledSize = size
+        }
+    }
 
     private func poke() {
         showUI = true

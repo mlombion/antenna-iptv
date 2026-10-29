@@ -135,6 +135,24 @@ final class TimeshiftRelay: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         completionHandler(.allow)
     }
 
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        var request = request
+        // Some providers' load balancers send an http request on to "https://…:8080" while that port only speaks
+        // plain HTTP, so the secure handshake fails every time. Follow such a redirect over plain HTTP: the first
+        // request, login included, was plain HTTP already.
+        if task.originalRequest?.url?.scheme == "http", let url = request.url, url.scheme == "https",
+           let port = url.port, port != 443,
+           var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            comps.scheme = "http"
+            request.url = comps.url
+        }
+        // Where the provider sends us (no path: it carries the login).
+        let to = request.url.map { "\($0.scheme ?? "?")://\($0.host() ?? "?")\($0.port.map { ":\($0)" } ?? "")" } ?? "?"
+        AppLog.write("relay: HTTP \(response.statusCode) redirect to \(to)")
+        completionHandler(request)
+    }
+
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard !stopped, session === self.session else { return }
         buffer.append(data)
@@ -145,6 +163,8 @@ final class TimeshiftRelay: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard !stopped, session === self.session else { return }
         if let error, lastError == nil { lastError = error.localizedDescription }
+        // A failed secure handshake already took a couple of seconds; waiting on top of it only adds to the start.
+        let tlsFailed = (error as? URLError)?.code == .secureConnectionFailed
         if receivedAny {
             // A live stream never ends on its own, so any completion is a drop: reconnect and keep recording.
             guard reconnects < 5 else {
@@ -160,7 +180,7 @@ final class TimeshiftRelay: NSObject, URLSessionDataDelegate, @unchecked Sendabl
             queue.asyncAfter(deadline: .now() + Double(reconnects)) { [weak self] in self?.startUpstream() }
         } else if initialAttempts < 5 {
             let delays = [0.5, 1.0, 1.5, 2.0, 3.0]
-            let delay = delays[initialAttempts]
+            let delay = tlsFailed ? 0 : delays[initialAttempts]
             initialAttempts += 1
             upstream = .connecting
             AppLog.write("relay: no video yet (\(lastError ?? "closed")), retry \(initialAttempts) in \(delay)s")

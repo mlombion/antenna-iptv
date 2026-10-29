@@ -21,6 +21,9 @@ final class TimeshiftBuffer {
         let startTime: Date
         var endTime: Date
         let discontinuity: Bool
+        /// The stream's program tables (PAT and PMT packets) as they stood when the segment began. Apple's player
+        /// rejects a segment that doesn't open with them (CoreMedia 'fmt?'), and a cut every 2 seconds rarely does.
+        let tables: Data?
     }
 
     private struct Mark {
@@ -51,6 +54,7 @@ final class TimeshiftBuffer {
     private var alignBase: Int64 = 0
     private var forceRotate = false
     private var pendingDiscontinuity = false
+    private var tables = TSTables()
     private(set) var endOffset: Int64 = 0
 
     var startOffset: Int64 { segments.first?.start ?? 0 }
@@ -68,6 +72,7 @@ final class TimeshiftBuffer {
         alignBase = endOffset
         forceRotate = true
         pendingDiscontinuity = true
+        tables = TSTables()
     }
 
     func append(_ data: Data, at time: Date = Date()) {
@@ -130,8 +135,9 @@ final class TimeshiftBuffer {
     }
 
     func segmentData(index: Int) -> Data? {
-        guard let seg = segments.dropLast().first(where: { $0.index == index }) else { return nil }
-        return try? Data(contentsOf: seg.url)
+        guard let seg = segments.dropLast().first(where: { $0.index == index }),
+              let body = try? Data(contentsOf: seg.url) else { return nil }
+        return (seg.tables ?? Data()) + body
     }
 
     func close() {
@@ -146,6 +152,7 @@ final class TimeshiftBuffer {
         guard !data.isEmpty, !segments.isEmpty else { return }
         if marks.isEmpty { marks.append(Mark(offset: endOffset, time: time)) }
         try? writer?.write(contentsOf: data)
+        tables.scan(data)
         endOffset += Int64(data.count)
         segments[segments.count - 1].end = endOffset
         segments[segments.count - 1].endTime = time
@@ -164,7 +171,8 @@ final class TimeshiftBuffer {
         FileManager.default.createFile(atPath: url.path, contents: nil)
         writer = try? FileHandle(forWritingTo: url)
         segments.append(Segment(index: segmentCount, url: url, start: endOffset, end: endOffset,
-                                startTime: time, endTime: time, discontinuity: pendingDiscontinuity))
+                                startTime: time, endTime: time, discontinuity: pendingDiscontinuity,
+                                tables: tables.packets))
         pendingDiscontinuity = false
     }
 
@@ -187,5 +195,64 @@ final class TimeshiftBuffer {
         let r = try? FileHandle(forReadingFrom: url)
         readers[url] = r
         return r
+    }
+}
+
+/// Keeps the newest PAT and PMT packets of an MPEG-TS stream fed to it in pieces of any size.
+private struct TSTables {
+    private var carry = Data()
+    private var pat: Data?
+    private var pmt: Data?
+    private var pmtPID: Int?
+
+    /// Both tables, PAT first, once each has been seen.
+    var packets: Data? {
+        guard let pat, let pmt else { return nil }
+        return pat + pmt
+    }
+
+    mutating func scan(_ data: Data) {
+        carry.append(data)
+        var i = carry.startIndex
+        while carry.endIndex - i >= 188 {
+            let packet = carry[i ..< i + 188]
+            i += 188
+            look(at: Array(packet))
+        }
+        carry = Data(carry[i...])
+    }
+
+    private mutating func look(at p: [UInt8]) {
+        guard p[0] == 0x47, p[1] & 0x40 != 0 else { return }   // Sync byte, and a table starts in this packet.
+        let pid = Int(p[1] & 0x1F) << 8 | Int(p[2])
+        guard pid == 0 || pid == pmtPID else { return }
+        var start = 4
+        switch p[3] >> 4 & 0x3 {
+        case 1: break
+        case 3: start += 1 + Int(p[4])
+        default: return   // No payload.
+        }
+        guard start < 188 else { return }
+        let section = start + 1 + Int(p[start])   // Skip the pointer field.
+        guard section + 3 <= 188 else { return }
+        let length = Int(p[section + 1] & 0x0F) << 8 | Int(p[section + 2])
+        if pid == 0 {
+            guard p[section] == 0x00 else { return }
+            // Program entries run from byte 8 of the section to its CRC; take the first real program's PMT.
+            var e = section + 8
+            let end = min(section + 3 + length - 4, 188)
+            while e + 4 <= end {
+                let program = Int(p[e]) << 8 | Int(p[e + 1])
+                if program != 0 {
+                    let found = Int(p[e + 2] & 0x1F) << 8 | Int(p[e + 3])
+                    if found != pmtPID { pmtPID = found; pmt = nil }
+                    pat = Data(p)
+                    return
+                }
+                e += 4
+            }
+        } else if p[section] == 0x02 {
+            pmt = Data(p)
+        }
     }
 }
