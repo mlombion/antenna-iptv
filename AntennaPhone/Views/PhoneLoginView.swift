@@ -10,6 +10,7 @@ struct PhoneLoginView: View {
     @State private var playlistName = ""
     @State private var link = ""
     @FocusState private var field: Field?
+    @State private var twoPages = false
 
     private enum Field { case name, server, username, password, playlistName, link }
 
@@ -19,8 +20,8 @@ struct PhoneLoginView: View {
     private var busy: Bool { model.phase == .connecting }
 
     var body: some View {
-        GeometryReader { geo in
-            if DuoPosture.of(geo.size) == .open {
+        Group {
+            if twoPages {
                 // Open or half-folded Duo: the welcome on the left page, the form on the right, so the fold
                 // never runs through a field or the Connect button.
                 TwoPages {
@@ -30,12 +31,14 @@ struct PhoneLoginView: View {
                         .padding(.leading, 22)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 } right: {
-                    ScrollView {
-                        form
-                            .padding(.rightPage)
-                            .padding(.vertical, 12)
-                            .frame(maxWidth: 420)
-                            .frame(maxWidth: .infinity, minHeight: geo.size.height)
+                    GeometryReader { page in
+                        ScrollView {
+                            form
+                                .padding(.rightPage)
+                                .padding(.vertical, 12)
+                                .frame(maxWidth: 420)
+                                .frame(maxWidth: .infinity, minHeight: page.size.height)
+                        }
                     }
                 }
             } else {
@@ -53,6 +56,16 @@ struct PhoneLoginView: View {
                 }
             }
         }
+        // Judge the screen's shape without the keyboard: on the open Duo it takes about half the height, which
+        // would flip to the one-column layout and drop the field being typed in.
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { twoPages = DuoPosture.of(geo.size) == .open }
+                    .onChange(of: geo.size) { _, size in twoPages = DuoPosture.of(size) == .open }
+            }
+            .ignoresSafeArea(.keyboard)
+        )
         .scrollDismissesKeyboard(.interactively)
         .background(
             ZStack {
