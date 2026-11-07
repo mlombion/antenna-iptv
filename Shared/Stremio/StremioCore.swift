@@ -238,13 +238,21 @@ struct StremioStream: Identifiable {
 /// A library entry exactly as Stremio stores it.
 struct StremioLibraryItem: Identifiable {
     let raw: JSON
+    /// Read once: sorting a big library re-read it for every comparison, and parsing dates that often on the main
+    /// thread froze the app long enough for iOS to stop it.
+    let mtime: Date
+
+    init(raw: JSON) {
+        self.raw = raw
+        mtime = StremioDate.parse(raw["_mtime"] as? String) ?? .distantPast
+    }
+
     var id: String { (raw["_id"] as? String) ?? "" }
     var name: String { (raw["name"] as? String) ?? "" }
     var type: String { (raw["type"] as? String) ?? "" }
     var poster: URL? { str(raw, "poster").flatMap(URL.init(string:)) }
     var removed: Bool { (raw["removed"] as? Bool) ?? false }
     var temp: Bool { (raw["temp"] as? Bool) ?? false }
-    var mtime: Date { StremioDate.parse(raw["_mtime"] as? String) ?? .distantPast }
     private var state: JSON { (raw["state"] as? JSON) ?? [:] }
     var timeOffset: Double { Double(int(state["timeOffset"]) ?? 0) }
     var duration: Double { Double(int(state["duration"]) ?? 0) }
@@ -376,6 +384,7 @@ enum StremioAPI {
 
     /// `skip` asks for the next page (add-ons that support it send about 100 at a time).
     static func catalog(_ addon: StremioAddon, _ c: StremioCatalog, search: String? = nil, skip: Int = 0) async throws -> [StremioMeta] {
+        if let provider = await provider(addon) { return await provider.catalog(type: c.type, search: search, skip: skip) }
         var extra = search.map { [("search", $0)] } ?? []
         if skip > 0 { extra.append(("skip", String(skip))) }
         let o = try await fetch(addon.url("catalog", type: c.type, id: c.catalogID, extra: extra))
@@ -383,13 +392,20 @@ enum StremioAPI {
     }
 
     static func meta(_ addon: StremioAddon, type: String, id: String) async throws -> StremioMetaDetail? {
+        if let provider = await provider(addon) { return await provider.meta(type: type, id: id) }
         let o = try await fetch(addon.url("meta", type: type, id: id))
         return (o["meta"] as? JSON).flatMap(StremioMetaDetail.init)
     }
 
     static func streams(_ addon: StremioAddon, type: String, videoID: String) async throws -> [StremioStream] {
+        if let provider = await provider(addon) { return await provider.streams(type: type, videoID: videoID) }
         let o = try await fetch(addon.url("stream", type: type, id: videoID))
         return ((o["streams"] as? [JSON]) ?? []).compactMap { StremioStream($0, addonName: addon.name) }
+    }
+
+    /// The IPTV provider's library answers its own requests here, not over HTTP.
+    @MainActor private static func provider(_ addon: StremioAddon) -> ProviderLibrary? {
+        addon.transportURL == ProviderLibrary.transport ? ProviderLibrary.current : nil
     }
 
     // MARK: Plumbing

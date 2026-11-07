@@ -235,6 +235,8 @@ extension VodPlayer: AVPictureInPictureControllerDelegate {
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
         player.isMuted = true
+        // Drawn on this phone's (or a mirrored TV's) screen, never handed to AirPlay on its own.
+        player.allowsExternalPlayback = false
         let layer = AVPlayerLayer(player: player)
         layer.videoGravity = .resizeAspect
         layer.opacity = 0

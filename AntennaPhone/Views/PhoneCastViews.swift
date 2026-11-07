@@ -59,8 +59,38 @@ struct CastPicker: View {
                         .buttonStyle(.plain)
                         .listRowBackground(Theme.surface2)
                     }
+                } header: {
+                    Text("With Antenna")
                 } footer: {
                     Text("The TV plays the channel itself, straight from your provider, and this phone becomes the remote. Antenna IPTV needs to be installed on the TV, on the same Wi-Fi.")
+                }
+
+                // Apps can't start Screen Mirroring, so this says how; once it's on, the TV shows just the video.
+                Section {
+                    HStack(spacing: 14) {
+                        Image(systemName: TVScreen.shared.connected ? "tv.badge.wifi" : "rectangle.on.rectangle")
+                            .font(.system(size: 20))
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 36)
+                        VStack(alignment: .leading, spacing: 3) {
+                            if TVScreen.shared.connected {
+                                Text("Showing on \(TVScreen.shared.name ?? "your TV")").font(.system(size: 16, weight: .semibold))
+                                Text("The video plays full screen on the TV; this phone has the controls.")
+                                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                            } else {
+                                Text("Apple TV or AirPlay TV").font(.system(size: 16, weight: .semibold))
+                                Text("Open Control Center, tap Screen Mirroring and choose the TV.")
+                                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                            }
+                        }
+                        Spacer()
+                        if TVScreen.shared.connected { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
+                    }
+                    .listRowBackground(Theme.surface2)
+                } header: {
+                    Text("Without Antenna")
+                } footer: {
+                    Text("Antenna shows just the video on the TV, full screen, and every channel and movie works. This phone does the playing, so keep it nearby with Antenna open.")
                 }
             }
             .scrollContentBackground(.hidden)

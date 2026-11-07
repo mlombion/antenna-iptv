@@ -3,9 +3,14 @@ import SwiftUI
 
 @main
 struct AntennaPhoneApp: App {
-    @State private var model = AppModel()
+    @UIApplicationDelegateAdaptor(PhoneAppDelegate.self) private var appDelegate
+    @State private var model: AppModel
 
     init() {
+        let model = AppModel()
+        _model = State(initialValue: model)
+        // A mirrored TV gets a scene of its own, outside this window; it shows what this model is playing.
+        TVScreen.model = model
         // Channel logos are fetched through AsyncImage, which uses the shared cache.
         URLCache.shared = URLCache(memoryCapacity: 48 << 20, diskCapacity: 256 << 20)
         // Play sound with the silent switch on, and keep it going when the phone locks.

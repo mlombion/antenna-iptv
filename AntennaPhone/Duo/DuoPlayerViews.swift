@@ -300,7 +300,7 @@ struct DuoVideo: View {
     var body: some View {
         ZStack {
             Color.black
-            VideoSurface(player: player)
+            if TVScreen.shared.connected { OnTVPlacard() } else { VideoSurface(player: player) }
             if player.state == .opening {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.large).tint(.white)

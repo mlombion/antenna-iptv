@@ -14,18 +14,21 @@ struct PhoneRemoteView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("remoteMode") private var mode: Mode = .trackpad
     @State private var showKeyboard = false
+    @State private var duoOpen = false
 
     private var pointer: PointerClient { model.pointer }
 
     var body: some View {
-        GeometryReader { geo in
-            if DuoPosture.of(geo.size) == .open {
+        Group {
+            if duoOpen {
                 // Open Duo: what's on the TV on the left page, the remote on the right.
                 TwoPages { DuoTVNowPlaying() } right: { remote }
             } else {
                 remote
             }
         }
+        // Typing to the TV brings the keyboard up; judged with it, the open Duo flipped to one column mid-typing.
+        .readDuoOpen($duoOpen)
         .devDuoFrame()
         .preferredColorScheme(.dark)
         .onAppear { model.cast.startBrowsing(); reconnect() }

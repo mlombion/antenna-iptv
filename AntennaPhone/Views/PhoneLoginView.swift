@@ -56,16 +56,7 @@ struct PhoneLoginView: View {
                 }
             }
         }
-        // Judge the screen's shape without the keyboard: on the open Duo it takes about half the height, which
-        // would flip to the one-column layout and drop the field being typed in.
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { twoPages = DuoPosture.of(geo.size) == .open }
-                    .onChange(of: geo.size) { _, size in twoPages = DuoPosture.of(size) == .open }
-            }
-            .ignoresSafeArea(.keyboard)
-        )
+        .readDuoOpen($twoPages)
         .scrollDismissesKeyboard(.interactively)
         .background(
             ZStack {

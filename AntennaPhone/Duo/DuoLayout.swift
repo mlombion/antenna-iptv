@@ -32,6 +32,22 @@ enum DuoPosture: Equatable {
     }
 }
 
+extension View {
+    /// Keeps `open` true while this view has the open Duo's shape, judged without the keyboard. On the open Duo the
+    /// keyboard takes about half the height; judged with it, a two-page screen flipped to one column the moment a
+    /// field was tapped, rebuilding the field (keyboard gone) and its navigation (back to the start).
+    func readDuoOpen(_ open: Binding<Bool>) -> some View {
+        background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { open.wrappedValue = DuoPosture.of(geo.size) == .open }
+                    .onChange(of: geo.size) { _, size in open.wrappedValue = DuoPosture.of(size) == .open }
+            }
+            .ignoresSafeArea(.keyboard)
+        )
+    }
+}
+
 /// Two pages either side of the fold. Each page keeps its content clear of the fold itself.
 struct TwoPages<Left: View, Right: View>: View {
     @ViewBuilder var left: Left

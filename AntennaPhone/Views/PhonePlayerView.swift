@@ -62,7 +62,11 @@ struct PhonePlayerView: View {
     private func phoneLayout(_ geo: GeometryProxy, exitFullScreen: (() -> Void)? = nil) -> some View {
             ZStack {
                 Color.black.ignoresSafeArea()
-                VideoSurface(player: player).ignoresSafeArea()
+                if TVScreen.shared.connected {
+                    OnTVPlacard().ignoresSafeArea()
+                } else {
+                    VideoSurface(player: player).ignoresSafeArea()
+                }
 
                 gestureLayer(width: geo.size.width, exitFullScreen: exitFullScreen)
 

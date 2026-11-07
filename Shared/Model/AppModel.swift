@@ -207,6 +207,8 @@ final class AppModel {
         selectedChannelID = nil
         filter = ""
         zapList = []
+        // An Xtream account's own movies and series join Movies & Series; a playlist link has none.
+        stremio.setProvider(src.kind == .xtream ? client.map { ProviderLibrary(client: $0, name: src.name) } : nil)
     }
 
     /// Switches to another saved source. If it can't be opened, the previous one comes back.
@@ -330,6 +332,7 @@ final class AppModel {
         } else {
             source = nil
             client = nil
+            stremio.setProvider(nil)
             playlist = nil
             accountInfo = nil
             allCategories = []

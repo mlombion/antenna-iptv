@@ -5,38 +5,60 @@ import SwiftUI
 struct PhoneMoviesView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
-    /// The open Duo's right page: the title picked on the left page.
+    /// The open Duo's right page: the title picked on the left page, and what was opened from it.
+    @State private var rightTitle: StremioMeta?
     @State private var rightPage = NavigationPath()
+    @State private var duoOpen = false
 
     var body: some View {
         let s = model.stremio
         GeometryReader { geo in
-            if s.signedIn, DuoPosture.of(geo.size) == .open {
-                // Titles open on the right page; the left page (rows, "See all" grids, search) keeps your place.
-                TwoPages {
+            if s.canBrowse, duoOpen {
+                // The rows fill the open Duo until a title is picked; then the title slides in on the right page and
+                // the rows (with "See all" grids and search) keep your place on the left. Its ✕ slides it away.
+                HStack(spacing: 0) {
                     NavigationStack { browser }
-                } right: {
-                    NavigationStack(path: $rightPage) {
-                        DuoPickATitle()
-                            .navigationDestination(for: StremioMeta.self) { TitleView(preview: $0) }
+                        .frame(width: rightTitle == nil ? geo.size.width : geo.size.width / 2)
+                    if let title = rightTitle {
+                        NavigationStack(path: $rightPage) {
+                            // The title is the page's root, closed by its own button: closing never depends on
+                            // backing out to an empty page underneath.
+                            TitleView(preview: title)
+                                .id(title.id)
+                                .toolbar {
+                                    ToolbarItem(placement: .topBarLeading) {
+                                        Button { rightTitle = nil } label: { Image(systemName: "xmark") }
+                                            .accessibilityLabel("Close")
+                                    }
+                                }
+                                .navigationDestination(for: StremioMeta.self) { TitleView(preview: $0) }
+                        }
+                        .frame(width: geo.size.width / 2)
+                        .transition(.move(edge: .trailing))
                     }
                 }
+                .animation(.spring(duration: 0.35, bounce: 0), value: rightTitle?.id)
                 .environment(\.openTitle) { meta in
-                    var path = NavigationPath()
-                    path.append(meta)
-                    rightPage = path
+                    rightPage = NavigationPath()
+                    rightTitle = meta
                 }
                 #if DEBUG
                 // Test runs: -AntennaDevOpenTitle <id> opens a library title on the right page.
                 .onChange(of: s.libraryItems.count) { _, _ in
-                    if rightPage.isEmpty, let id = UserDefaults.standard.string(forKey: "AntennaDevOpenTitle"),
-                       let item = s.libraryItem(id) { rightPage.append(item.meta) }
+                    if rightTitle == nil, let id = UserDefaults.standard.string(forKey: "AntennaDevOpenTitle"),
+                       let item = s.libraryItem(id) { rightTitle = item.meta }
                 }
                 #endif
             } else {
                 NavigationStack { browser }
             }
         }
+        // Searching brings the keyboard up; judged with it, the open Duo stopped counting as open and the screen
+        // was rebuilt as one column, back at the start.
+        .readDuoOpen($duoOpen)
+        // No scroll bars anywhere in Movies & Series: on the open Duo the rows' bar ran down the middle of the
+        // screen, across the posters, whenever a sideways swipe drifted.
+        .scrollIndicators(.hidden)
         .task(id: s.signedIn) {
             s.hideAdult = model.settings.hideAdult
             if s.signedIn { await s.refresh() }
@@ -46,7 +68,7 @@ struct PhoneMoviesView: View {
     private var browser: some View {
         let s = model.stremio
         return Group {
-            if !s.signedIn {
+            if !s.canBrowse {
                 StremioSignInView()
             } else if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 searchResults
@@ -59,7 +81,7 @@ struct PhoneMoviesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: StremioMeta.self) { TitleView(preview: $0) }
         .navigationDestination(for: MovieGrid.self) { PhoneMovieGridView(grid: $0, store: s) }
-        .modifier(SearchIfSignedIn(signedIn: s.signedIn, query: $query))
+        .modifier(SearchIfSignedIn(signedIn: s.canBrowse, query: $query))
         .onChange(of: query) { _, q in s.search(q) }
     }
 
@@ -92,6 +114,14 @@ struct PhoneMoviesView: View {
                 if s.isRefreshing && s.addons.isEmpty {
                     HStack(spacing: 10) { ProgressView(); Text("Loading your Stremio library and add-ons…").foregroundStyle(Theme.muted) }
                         .padding(16)
+                }
+                if !s.signedIn {
+                    // Browsing only the IPTV provider's titles: Stremio's add-ons can still be added.
+                    NavigationLink { StremioSignInView().background(Theme.bg) } label: {
+                        Label("Add Stremio for more movies and series", systemImage: "plus.circle")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .padding(.horizontal, 16)
                 }
             }
             .padding(.vertical, 12)

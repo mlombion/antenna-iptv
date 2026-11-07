@@ -643,6 +643,8 @@ extension PlayerController: AVPictureInPictureControllerDelegate {
         item.preferredForwardBufferDuration = 4
         let player = AVPlayer(playerItem: item)
         player.isMuted = true
+        // It reads this phone's own recording (127.0.0.1), which an AirPlay TV can't reach: keep it drawing here.
+        player.allowsExternalPlayback = false
         let layer = AVPlayerLayer(player: player)
         layer.videoGravity = .resizeAspect
         layer.opacity = 0

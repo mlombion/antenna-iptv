@@ -11,7 +11,7 @@ struct MoviesView: View {
     var body: some View {
         let s = model.stremio
         Group {
-            if !s.signedIn {
+            if !s.canBrowse {
                 MacStremioSignIn()
             } else {
                 // The board and an open grid stay underneath a title's page, so going back lands where you were.

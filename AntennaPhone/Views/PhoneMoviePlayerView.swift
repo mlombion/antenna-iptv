@@ -18,7 +18,11 @@ struct PhoneMoviePlayerView: View {
         GeometryReader { geo in
             ZStack {
                 Color.black.ignoresSafeArea()
-                VodSurface(player: vod).ignoresSafeArea()
+                if TVScreen.shared.connected {
+                    OnTVPlacard().ignoresSafeArea()
+                } else {
+                    VodSurface(player: vod).ignoresSafeArea()
+                }
                 gestures(width: geo.size.width)
                 if loading { loadingCover }
                 if let error = movie.error { panel("Can't play this source", error + "\nClose the player and pick another source.") }
@@ -266,26 +270,21 @@ struct PhoneMoviePlayerView: View {
     private func speed(_ bps: Int) -> String { bps >= 1_048_576 ? String(format: "%.1f MB/s", Double(bps) / 1_048_576) : "\(bps / 1024) KB/s" }
 }
 
-/// Hosts the movie player's video view.
+/// Hosts the movie player's video view. Like live TV's surface, the one that came on screen last owns it (the
+/// phone's player or a mirrored TV), so two surfaces never pull the picture back and forth.
 struct VodSurface: UIViewRepresentable {
     let player: VodPlayer
 
-    func makeUIView(context: Context) -> UIView {
-        let host = UIView()
+    func makeUIView(context: Context) -> VideoSurfaceHost {
+        let host = VideoSurfaceHost()
         host.backgroundColor = .black
-        attach(to: host)
+        host.clipsToBounds = true
+        host.video = player.videoView
         return host
     }
 
-    func updateUIView(_ host: UIView, context: Context) {
-        if player.videoView.superview !== host { attach(to: host) }
-    }
-
-    private func attach(to host: UIView) {
-        let v = player.videoView
-        v.removeFromSuperview()
-        v.frame = host.bounds
-        v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        host.addSubview(v)
+    func updateUIView(_ host: VideoSurfaceHost, context: Context) {
+        host.video = player.videoView
+        if host.window != nil, player.videoView.window == nil { host.attach() }
     }
 }

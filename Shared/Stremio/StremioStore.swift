@@ -18,10 +18,31 @@ final class StremioStore {
     private(set) var authKey: String? = StremioStore.savedKey()
     private(set) var email: String? = UserDefaults.standard.string(forKey: "stremioEmail")
     private(set) var addons: [StremioAddon] = []
-    private(set) var library: [StremioLibraryItem] = []
+    private(set) var library: [StremioLibraryItem] = [] {
+        // Sorted once per change, not on every redraw of the screens that show them.
+        didSet {
+            continueWatching = Array(library.filter(\.inContinueWatching).sorted { $0.mtime > $1.mtime }.prefix(40))
+            libraryItems = library.filter(\.inLibrary).sorted { $0.mtime > $1.mtime }
+        }
+    }
+    private(set) var continueWatching: [StremioLibraryItem] = []
+    private(set) var libraryItems: [StremioLibraryItem] = []
     private(set) var isRefreshing = false
     private(set) var loadError: String?
-    var hideAdult = true
+    var hideAdult = true {
+        didSet { provider?.hideAdult = hideAdult }
+    }
+    /// The IPTV provider's own movies and series, listed before the Stremio add-ons.
+    private(set) var provider: ProviderLibrary?
+    /// Something to browse: a Stremio account, or an IPTV provider with movies and series.
+    var canBrowse: Bool { signedIn || provider != nil }
+
+    func setProvider(_ library: ProviderLibrary?) {
+        library?.hideAdult = hideAdult
+        provider = library
+        ProviderLibrary.current = library
+        rows = rows.filter { !$0.key.hasPrefix("antenna.provider/") }   // A different account: load its rows afresh.
+    }
     var signedIn: Bool { authKey != nil }
 
     /// False for test runs, whose sign-in must never reach the real app's Keychain entry.
@@ -118,14 +139,12 @@ final class StremioStore {
 
     // MARK: What the screens show
 
-    var continueWatching: [StremioLibraryItem] {
-        Array(library.filter(\.inContinueWatching).sorted { $0.mtime > $1.mtime }.prefix(40))
-    }
-    var libraryItems: [StremioLibraryItem] { library.filter(\.inLibrary).sorted { $0.mtime > $1.mtime } }
     func libraryItem(_ id: String) -> StremioLibraryItem? { library.first { $0.id == id } }
 
     private let shownTypes: Set<String> = ["movie", "series", "anime"]
-    private var visibleAddons: [StremioAddon] { addons.filter { !(hideAdult && $0.adult) } }
+    private var visibleAddons: [StremioAddon] { (provider.map { [$0.addon] } ?? []) + addons.filter { !(hideAdult && $0.adult) } }
+    /// An add-on by its address, the IPTV provider's included.
+    func addon(url: String) -> StremioAddon? { visibleAddons.first { $0.transportURL == url } }
 
     /// Catalog rows from the installed add-ons, in the order they were installed (as on Stremio's board).
     var boardCatalogs: [(addon: StremioAddon, catalog: StremioCatalog)] {
@@ -222,6 +241,8 @@ final class StremioStore {
 
     /// Stremio's own progress rules, so Continue Watching and "watched" match the official apps.
     func recordProgress(meta: StremioMeta, videoID: String, nextVideoID: String?, time: TimeInterval, duration: TimeInterval, final: Bool) {
+        // The provider's titles aren't Stremio's: they stay out of the Stremio account.
+        guard !meta.id.hasPrefix(ProviderLibrary.idPrefix) else { return }
         let t = Int((time * 1000).rounded()), d = Int((duration * 1000).rounded())
         guard d > 0, t > 0 else { return }
         let existing = libraryItem(meta.id) ?? .new(for: meta)
@@ -259,6 +280,7 @@ final class StremioStore {
     }
 
     func toggleLibrary(_ meta: StremioMeta) {
+        guard !meta.id.hasPrefix(ProviderLibrary.idPrefix) else { return }
         let existing = libraryItem(meta.id)
         let add = existing?.inLibrary != true
         let item = (existing ?? .new(for: meta)).updated { o, _ in

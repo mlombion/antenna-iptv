@@ -105,6 +105,48 @@ struct XtreamClient: Sendable {
             .sorted { $0.start < $1.start }
     }
 
+    // MARK: Movies and series
+
+    func vodCategories() async throws -> [LiveCategory] {
+        try await categories("get_vod_categories")
+    }
+
+    func seriesCategories() async throws -> [LiveCategory] {
+        try await categories("get_series_categories")
+    }
+
+    func vodStreams() async throws -> [RawVod] {
+        let data = try await fetch(apiURL(action: "get_vod_streams"))
+        guard let raw = try? JSONDecoder().decode([Lossy<RawVod>].self, from: data) else { throw XtreamError.badResponse }
+        return raw.compactMap(\.value)
+    }
+
+    func seriesList() async throws -> [RawSeries] {
+        let data = try await fetch(apiURL(action: "get_series"))
+        guard let raw = try? JSONDecoder().decode([Lossy<RawSeries>].self, from: data) else { throw XtreamError.badResponse }
+        return raw.compactMap(\.value)
+    }
+
+    func seriesInfo(id: Int) async throws -> RawSeriesInfo {
+        let data = try await fetch(apiURL(action: "get_series_info", extra: [URLQueryItem(name: "series_id", value: String(id))]))
+        guard let info = try? JSONDecoder().decode(RawSeriesInfo.self, from: data) else { throw XtreamError.badResponse }
+        return info
+    }
+
+    func movieURL(streamID: Int, container: String) -> URL {
+        server.appending(path: "movie").appending(path: username).appending(path: password).appending(path: "\(streamID).\(container)")
+    }
+
+    func episodeURL(episodeID: String, container: String) -> URL {
+        server.appending(path: "series").appending(path: username).appending(path: password).appending(path: "\(episodeID).\(container)")
+    }
+
+    private func categories(_ action: String) async throws -> [LiveCategory] {
+        let data = try await fetch(apiURL(action: action))
+        guard let raw = try? JSONDecoder().decode([Lossy<RawCategory>].self, from: data) else { throw XtreamError.badResponse }
+        return raw.compactMap(\.value).map { LiveCategory(id: $0.id, name: $0.name) }
+    }
+
     /// The provider's full programme guide for every channel.
     var xmltvURL: URL {
         var comps = URLComponents(url: server.appending(path: "xmltv.php"), resolvingAgainstBaseURL: false)!

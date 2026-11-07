@@ -142,3 +142,120 @@ struct RawListing: Decodable {
         return t
     }
 }
+
+// MARK: - Movies and series (VOD)
+
+/// One movie in `get_vod_streams`.
+struct RawVod: Decodable {
+    let streamID: Int
+    let name: String
+    let icon: String?
+    let categoryID: String?
+    let container: String
+    let added: Int
+    let rating: String?
+    let year: String?
+    let plot: String?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        guard let id = c.flexInt(AnyKey("stream_id")) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "missing stream_id"))
+        }
+        streamID = id
+        name = c.flexString(AnyKey("name")) ?? "Movie \(id)"
+        icon = c.flexString(AnyKey("stream_icon"))
+        categoryID = c.flexString(AnyKey("category_id"))
+        container = c.flexString(AnyKey("container_extension")) ?? "mp4"
+        added = c.flexInt(AnyKey("added")) ?? 0
+        rating = c.flexString(AnyKey("rating"))
+        year = c.flexString(AnyKey("year"))
+        plot = c.flexString(AnyKey("plot"))
+    }
+}
+
+/// One series in `get_series`.
+struct RawSeries: Decodable {
+    let seriesID: Int
+    let name: String
+    let cover: String?
+    let categoryID: String?
+    let plot: String?
+    let genre: String?
+    let releaseDate: String?
+    let rating: String?
+    let modified: Int
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        guard let id = c.flexInt(AnyKey("series_id")) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "missing series_id"))
+        }
+        seriesID = id
+        name = c.flexString(AnyKey("name")) ?? "Series \(id)"
+        cover = c.flexString(AnyKey("cover"))
+        categoryID = c.flexString(AnyKey("category_id"))
+        plot = c.flexString(AnyKey("plot"))
+        genre = c.flexString(AnyKey("genre"))
+        releaseDate = c.flexString(AnyKey("releaseDate")) ?? c.flexString(AnyKey("release_date"))
+        rating = c.flexString(AnyKey("rating"))
+        modified = c.flexInt(AnyKey("last_modified")) ?? 0
+    }
+}
+
+/// `get_series_info`: the series' details and its episodes, grouped by season ("1": [...], "2": [...]).
+struct RawSeriesInfo: Decodable {
+    struct Episode: Decodable {
+        let id: String
+        let number: Int?
+        var season: Int?
+        let title: String
+        let container: String
+        let plot: String?
+        let image: String?
+        let released: String?
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: AnyKey.self)
+            guard let id = c.flexString(AnyKey("id")) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "missing id"))
+            }
+            self.id = id
+            number = c.flexInt(AnyKey("episode_num"))
+            season = c.flexInt(AnyKey("season"))
+            title = c.flexString(AnyKey("title")) ?? "Episode \(id)"
+            container = c.flexString(AnyKey("container_extension")) ?? "mp4"
+            let info = try? c.nestedContainer(keyedBy: AnyKey.self, forKey: AnyKey("info"))
+            plot = info?.flexString(AnyKey("plot"))
+            image = info?.flexString(AnyKey("movie_image"))
+            released = info?.flexString(AnyKey("releasedate")) ?? info?.flexString(AnyKey("air_date"))
+        }
+    }
+
+    let plot: String?
+    let genre: String?
+    let releaseDate: String?
+    let backdrop: String?
+    let episodes: [Episode]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        let info = try? c.nestedContainer(keyedBy: AnyKey.self, forKey: AnyKey("info"))
+        plot = info?.flexString(AnyKey("plot"))
+        genre = info?.flexString(AnyKey("genre"))
+        releaseDate = info?.flexString(AnyKey("releaseDate")) ?? info?.flexString(AnyKey("release_date"))
+        backdrop = (try? info?.decodeIfPresent([String].self, forKey: AnyKey("backdrop_path")))??.first
+        // Most panels group episodes by season in an object; a few send one flat array.
+        if let bySeason = try? c.decodeIfPresent([String: [Lossy<Episode>]].self, forKey: AnyKey("episodes")) {
+            episodes = bySeason.flatMap { key, list in
+                list.compactMap(\.value).map { e in
+                    var e = e
+                    if e.season == nil { e.season = Int(key) }
+                    return e
+                }
+            }
+        } else {
+            episodes = ((try? c.decodeIfPresent([Lossy<Episode>].self, forKey: AnyKey("episodes"))) ?? nil)?.compactMap(\.value) ?? []
+        }
+    }
+}

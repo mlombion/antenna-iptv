@@ -58,7 +58,7 @@ final class MovieGridModel {
 
     var addon: StremioAddon? {
         switch grid {
-        case .catalog(let url, _), .search(let url, _, _): store.addons.first { $0.transportURL == url }
+        case .catalog(let url, _), .search(let url, _, _): store.addon(url: url)
         default: nil
         }
     }
