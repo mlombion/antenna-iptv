@@ -178,6 +178,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def end_headers(self):
+        # MOCK_CORS=1 lets a web page on another origin call this server (a desktop browser test of the LG app).
+        # Off by default, like a real provider, so a TV's behaviour is tested honestly.
+        if os.environ.get("MOCK_CORS"):
+            self.send_header("Access-Control-Allow-Origin", "*")
+        super().end_headers()
+
     def do_GET(self):
         url = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}

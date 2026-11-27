@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Antenna IPTV</title>
+<meta name="viewport" content="width=1920, initial-scale=1">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- Sign in -->
+  <section id="login" class="screen">
+    <div class="login-card">
+      <div class="brand big">
+        <svg viewBox="0 0 48 48" width="64" height="64" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"><circle cx="24" cy="24" r="4" fill="currentColor" stroke="none"/><path d="M16.5 31.5a10.6 10.6 0 0 1 0-15M31.5 16.5a10.6 10.6 0 0 1 0 15M10.4 37.6a19 19 0 0 1 0-27.2M37.6 10.4a19 19 0 0 1 0 27.2"/></g></svg>
+        <span>Antenna</span>
+      </div>
+      <p class="lead">Sign in with your IPTV subscription, or try the free channels first.</p>
+      <label class="field" id="f-server"><span>Server</span><input id="in-server" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://server:port"></label>
+      <label class="field" id="f-user"><span>Username</span><input id="in-user" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label class="field" id="f-pass"><span>Password</span><input id="in-pass" type="password" autocomplete="off" spellcheck="false"></label>
+      <div class="btn primary" id="b-connect">Connect</div>
+      <div class="btn" id="b-free">Free channels (iptv-org)</div>
+      <p id="login-msg" class="msg"></p>
+      <p class="hint">Press OK on a field to type with the on-screen keyboard.</p>
+    </div>
+  </section>
+
+  <!-- Channels -->
+  <section id="browse" class="screen">
+    <aside id="rail">
+      <div class="brand">
+        <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"><circle cx="24" cy="24" r="4" fill="currentColor" stroke="none"/><path d="M16.5 31.5a10.6 10.6 0 0 1 0-15M31.5 16.5a10.6 10.6 0 0 1 0 15M10.4 37.6a19 19 0 0 1 0-27.2M37.6 10.4a19 19 0 0 1 0 27.2"/></g></svg>
+        <span>Antenna</span>
+      </div>
+      <div id="railList"></div>
+    </aside>
+    <main id="main">
+      <header id="mainHead">
+        <h1 id="catTitle"></h1>
+        <span id="catCount"></span>
+        <input id="q" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search channels">
+      </header>
+      <div id="chList"></div>
+      <div id="empty"></div>
+      <footer id="keys">
+        <span><b class="k yellow"></b> Favorite</span>
+        <span><b class="k">OK</b> Watch</span>
+        <span><b class="k">CH</b> Page</span>
+      </footer>
+    </main>
+  </section>
+
+  <!-- Player -->
+  <section id="player" class="screen">
+    <video id="video" autoplay playsinline></video>
+    <div id="spinner"></div>
+    <div id="status"></div>
+    <div id="hud">
+      <div class="hud-top">
+        <span class="live" id="hud-live">LIVE</span>
+        <span id="hud-fav" class="fav">★</span>
+      </div>
+      <div class="hud-main">
+        <div class="hud-logo" id="hud-logo"></div>
+        <div class="hud-text">
+          <div class="hud-line1"><span id="hud-num"></span><span id="hud-name"></span><span id="hud-q" class="q"></span></div>
+          <div id="hud-now" class="hud-now"></div>
+          <div class="hud-bar"><i id="hud-bar-fill"></i></div>
+          <div id="hud-next" class="hud-next"></div>
+        </div>
+      </div>
+      <div class="hud-keys"><span>CH ▲▼ Zap</span><span>▲▼ Channel list</span><span>0–9 Go to number</span><span>Back Channels</span></div>
+    </div>
+    <div id="drawer"><div id="drawerHead">Channels</div><div id="drawerList"></div></div>
+    <div id="numEntry"></div>
+    <div id="playErr"><h2></h2><p></p></div>
+  </section>
+
+  <!-- Settings -->
+  <section id="settings" class="screen">
+    <div class="settings-card">
+      <h1>Settings</h1>
+      <div id="setList"></div>
+      <p id="set-foot" class="hint"></p>
+    </div>
+  </section>
+
+  <div id="toast"></div>
+  <pre id="debug"></pre>
+</div>
+<script src="js/config.js"></script>
+<script src="vendor/hls.min.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
