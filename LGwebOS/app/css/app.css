@@ -48,12 +48,14 @@ html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--
 #railList { position: absolute; left: 24px; right: 16px; top: 130px; bottom: 24px; overflow: hidden; }
 .lv-inner { position: relative; }
 .lv-row { position: absolute; left: 0; right: 0; }
-.rail-row { height: 72px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; border-radius: 16px;
-  font-size: 32px; color: var(--muted); border: 3px solid transparent; }
-.rail-row .n { font-size: 24px; color: var(--faint); font-family: ui-monospace, Menlo, monospace; }
+.rail-row { padding: 0 26px; display: flex; align-items: center; justify-content: space-between; gap: 14px; border-radius: 16px;
+  font-size: 30px; line-height: 1.12; color: var(--muted); border: 3px solid transparent; }
+/* A long category name wraps onto at most two lines inside its row, then ends in an ellipsis */
+.rail-row .nm { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.rail-row .n { flex: none; font-size: 24px; color: var(--faint); font-family: ui-monospace, Menlo, monospace; }
 .rail-row.cur { color: var(--fg); background: var(--surface2); }
 .rail-row.sel { border-color: var(--accent); color: var(--fg); background: var(--surface3); }
-.rail-sep { height: 72px; padding: 0 28px; display: flex; align-items: center; color: var(--faint); font-size: 22px; letter-spacing: 3px; }
+.rail-sep { padding: 0 28px; display: flex; align-items: center; color: var(--faint); font-size: 22px; letter-spacing: 3px; }
 
 #main { position: absolute; left: 540px; right: 0; top: 0; bottom: 0; padding: 44px 64px 0 64px; }
 #mainHead { display: flex; align-items: baseline; gap: 24px; height: 84px; }

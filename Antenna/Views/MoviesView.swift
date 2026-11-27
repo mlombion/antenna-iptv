@@ -589,9 +589,9 @@ private struct MacSourcesList: View {
                     Label("Play", systemImage: "play.fill")
                 }
                 .buttonStyle(PillButtonStyle(prominent: true))
-                if !model.cast.devices.isEmpty {
+                if !model.cast.antennaTVs.isEmpty {
                     Menu {
-                        ForEach(model.cast.devices) { tv in
+                        ForEach(model.cast.antennaTVs) { tv in
                             Button(tv.displayName) { model.castStremio(meta: meta, videoID: videoID, episodeTitle: video?.title, stream: st, to: tv) }
                         }
                     } label: { Image(systemName: "tv") }

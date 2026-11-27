@@ -9,11 +9,14 @@ final class CastManager {
     struct Device: Identifiable, Hashable {
         let name: String
         let endpoint: NWEndpoint
+        /// An LG TV (webOS): found through its AirPlay announcement, and driven through its own remote service.
+        var isLG = false
         var id: String { name }
 
-        /// "Antenna · Living room" → "Living room".
+        /// "Antenna · Living room" → "Living room"; "[LG] webOS TV OLED65B6GUA" → "LG OLED65B6GUA".
         var displayName: String {
-            name.hasPrefix("Antenna · ") ? String(name.dropFirst("Antenna · ".count)) : name
+            if isLG { return "LG " + name.replacingOccurrences(of: "[LG] ", with: "").replacingOccurrences(of: "webOS TV ", with: "") }
+            return name.hasPrefix("Antenna · ") ? String(name.dropFirst("Antenna · ".count)) : name
         }
     }
 
@@ -84,6 +87,9 @@ final class CastManager {
     @ObservationIgnored private var wantsRejoin = false
     @ObservationIgnored private var failedPolls = 0
     @ObservationIgnored private var browser: NWBrowser?
+    @ObservationIgnored private var lgBrowser: NWBrowser?
+    @ObservationIgnored private var antennaFound: [Device] = []
+    @ObservationIgnored private var lgFound: [Device] = []
     @ObservationIgnored private var baseURL: URL?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private let session: URLSession = {
@@ -96,24 +102,32 @@ final class CastManager {
 
     func startBrowsing() {
         guard browser == nil else { return }
-        let b = NWBrowser(for: .bonjour(type: "_antenna._tcp", domain: nil), using: .tcp)
-        b.browseResultsChangedHandler = { [weak self] results, _ in
-            var found = results.compactMap { r -> Device? in
-                if case .service(let name, _, _, _) = r.endpoint { return Device(name: name, endpoint: r.endpoint) }
+        browser = browse("_antenna._tcp") { name, endpoint in Device(name: name, endpoint: endpoint) } found: { [weak self] in
+            self?.antennaFound = $0
+            self?.publishDevices()
+        }
+        // LG TVs have no Antenna listener; they announce AirPlay, as "[LG] webOS TV <model>"
+        lgBrowser = browse("_airplay._tcp") { name, endpoint in
+            name.hasPrefix("[LG]") ? Device(name: name, endpoint: endpoint, isLG: true) : nil
+        } found: { [weak self] in
+            self?.lgFound = $0
+            self?.publishDevices()
+        }
+        isBrowsing = true
+    }
+
+    private func browse(_ type: String, device: @escaping (String, NWEndpoint) -> Device?,
+                        found: @escaping @MainActor ([Device]) -> Void) -> NWBrowser {
+        let b = NWBrowser(for: .bonjour(type: type, domain: nil), using: .tcp)
+        b.browseResultsChangedHandler = { results, _ in
+            var list = results.compactMap { r -> Device? in
+                if case .service(let name, _, _, _) = r.endpoint { return device(name, r.endpoint) }
                 return nil
-            }.sorted { $0.name < $1.name }
-            #if DEBUG
-            // Test runs only see the test TV (-AntennaDevTVFilter Emulator), never the real ones at home.
-            if let only = UserDefaults.standard.string(forKey: "AntennaDevTVFilter") { found = found.filter { $0.name.contains(only) } }
-            #endif
-            Task { @MainActor in
-                guard let self else { return }
-                self.devices = found
-                if self.wantsRejoin, let tv = found.first(where: { $0.name == self.lastTV }) {
-                    self.wantsRejoin = false
-                    await self.rejoin(tv)
-                }
             }
+            // The same TV can answer on several network interfaces
+            var seen = Set<String>()
+            list = list.filter { seen.insert($0.name).inserted }
+            Task { @MainActor in found(list) }
         }
         b.stateUpdateHandler = { [weak self] state in
             Task { @MainActor in
@@ -121,13 +135,31 @@ final class CastManager {
             }
         }
         b.start(queue: .main)
-        browser = b
-        isBrowsing = true
+        return b
     }
+
+    private func publishDevices() {
+        var found = (antennaFound + lgFound).sorted { $0.name < $1.name }
+        #if DEBUG
+        // Test runs only see the test TV (-AntennaDevTVFilter Emulator), never the real ones at home.
+        if let only = UserDefaults.standard.string(forKey: "AntennaDevTVFilter") { found = found.filter { $0.name.contains(only) } }
+        #endif
+        devices = found
+        if wantsRejoin, let tv = found.first(where: { $0.name == lastTV }) {
+            wantsRejoin = false
+            Task { await rejoin(tv) }
+        }
+    }
+
+    /// The TVs that run the Antenna TV app (not the LG ones): the ones the phone remote, movies and the Stremio
+    /// hand-off can use.
+    var antennaTVs: [Device] { devices.filter { !$0.isLG } }
 
     func stopBrowsing() {
         browser?.cancel()
         browser = nil
+        lgBrowser?.cancel()
+        lgBrowser = nil
         isBrowsing = false
     }
 
@@ -138,6 +170,7 @@ final class CastManager {
     func play(streamId: Int, on device: Device, account: [String: String]?) async throws {
         isSending = true
         defer { isSending = false }
+        if device.isLG { try await lgPlay(["play": ["id": streamId]], on: device); return }
         let base = try await resolve(device)
         var body: [String: Any] = ["streamId": streamId]
         if let account { body["account"] = account }
@@ -154,6 +187,12 @@ final class CastManager {
     func play(url: URL, name: String, logo: URL?, userAgent: String?, referrer: String?, on device: Device) async throws {
         isSending = true
         defer { isSending = false }
+        if device.isLG {
+            var direct: [String: Any] = ["url": url.absoluteString, "name": name]
+            if let logo { direct["logo"] = logo.absoluteString }
+            try await lgPlay(["play": direct], on: device)
+            return
+        }
         let base = try await resolve(device)
         var direct: [String: Any] = ["url": url.absoluteString, "name": name]
         if let logo { direct["logo"] = logo.absoluteString }
@@ -173,6 +212,7 @@ final class CastManager {
     func playStremio(_ body: [String: Any], on device: Device) async throws {
         isSending = true
         defer { isSending = false }
+        if device.isLG { throw CastError(message: "Movies and series can't be sent to an LG TV yet. Play them on this device.") }
         let base = try await resolve(device)
         let (data, response) = try await post(base.appending(path: "play"), ["stremio": body])
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -209,6 +249,7 @@ final class CastManager {
     /// then show what's on it. Returns whether it's now the active TV.
     @discardableResult
     func rejoin(_ device: Device) async -> Bool {
+        if device.isLG { return false }
         if active == device { return true }
         guard active == nil else { return false }
         guard let base = try? await resolve(device) else {
@@ -231,7 +272,40 @@ final class CastManager {
         active = device
         lastTV = device.name
         UserDefaults.standard.set(device.name, forKey: "lastTV")
+        if device.isLG {
+            // An LG TV has nothing to read back: no status to poll
+            pollTask?.cancel()
+            baseURL = nil
+            status = nil
+            return
+        }
         startPolling()
+    }
+
+    /// Opens Antenna on an LG TV with a channel to play. The first time, the TV asks to accept this device.
+    private func lgPlay(_ params: [String: Any], on device: Device) async throws {
+        let host = try await host(of: device)
+        do {
+            try await LGLink.shared.launch(host: host, tv: device.name, params: params)
+        } catch let e as LGLink.Failure {
+            throw CastError(message: e.message)
+        } catch {
+            throw CastError(message: "Couldn't reach the TV. Make sure it's on and on the same Wi-Fi.")
+        }
+        attach(device)
+    }
+
+    /// Stop and volume for an LG TV (it has no status to read, so nothing else to send).
+    private func lgCommand(_ action: String, on device: Device) {
+        Task {
+            guard let host = try? await host(of: device) else { return }
+            switch action {
+            case "stop": try? await LGLink.shared.close(host: host, tv: device.name)
+            case "volumeUp": try? await LGLink.shared.volume(host: host, tv: device.name, up: true)
+            case "volumeDown": try? await LGLink.shared.volume(host: host, tv: device.name, up: false)
+            default: break
+            }
+        }
     }
 
     /// The TV's address on the home network, for the phone remote's own connection.
@@ -242,6 +316,7 @@ final class CastManager {
     }
 
     func command(_ action: String, _ extra: [String: Any] = [:]) {
+        if let tv = active, tv.isLG { lgCommand(action, on: tv); return }
         guard let baseURL else { return }
         var body = extra
         body["action"] = action
@@ -286,6 +361,7 @@ final class CastManager {
     }
 
     func refreshStatus() async {
+        if active?.isLG == true { return }
         if baseURL == nil, let tv = active { _ = try? await resolve(tv) }
         guard let baseURL else { return }
         guard let (data, _) = try? await session.data(from: baseURL.appending(path: "status")),

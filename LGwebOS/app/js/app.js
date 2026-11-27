@@ -196,7 +196,7 @@
     S.favs = S.favs.filter(function (id) { return byId[id]; });
     S.recents = S.recents.filter(function (id) { return byId[id]; });
     rebuildFavSet();
-    dbg('lineup:', S.chans.length, 'channels,', S.cats.length, 'categories');
+    dbg('lineup:', S.chans.length, 'channels,', S.cats.length, 'categories; first is', S.chans[0] ? S.chans[0].id + ' ' + S.chans[0].name : 'none');
   }
   function saveLineup(src, lineup) {
     store.set('lineup.' + src.id, {
@@ -221,6 +221,7 @@
     toast(i >= 0 ? 'Removed from favorites' : 'Added to favorites', 1400);
   }
   function pushRecent(ch) {
+    if (ch.sent) return;   // a channel a phone sent from another playlist isn't in this TV's list
     var i = S.recents.indexOf(ch.id);
     if (i >= 0) S.recents.splice(i, 1);
     S.recents.unshift(ch.id);
@@ -475,7 +476,7 @@
   function buildRailRow(it) {
     if (it.k.charAt(0) === '_') return el('div', 'lv-row rail-sep', it.name);
     var r = el('div', 'lv-row rail-row' + (it.k === S.cat ? ' cur' : ''));
-    r.appendChild(el('span', '', it.name));
+    r.appendChild(el('span', 'nm', it.name));
     if (it.n != null) r.appendChild(el('span', 'n', String(it.n)));
     return r;
   }
@@ -540,7 +541,7 @@
 
   function enterBrowse() {
     if (!B.rail) {
-      B.rail = new ListView($('railList'), 72, buildRailRow, {
+      B.rail = new ListView($('railList'), 84, buildRailRow, {
         pick: function (i) { B.railIdx = i; railOk(); },
         hover: function (i) { if (B.railItems[i] && B.railItems[i].k.charAt(0) !== '_') { setPane('rail'); B.railIdx = i; B.rail.setSel(i); } }
       });
@@ -565,6 +566,7 @@
     B.rail.setSel(B.railIdx);
     openCat(start);
     setPane('list');
+    runPending();
   }
   function indexOfRail(k) {
     for (var i = 0; i < B.railItems.length; i++) if (B.railItems[i].k === k) return i;
@@ -666,14 +668,19 @@
     loadTimer: null, retryTimer: null, digits: '', digitTimer: null, err: false, drawer: false, dlist: null };
   var nativeHls = false;
 
-  function formatsFor(src) {
-    if (src.kind !== 'xtream') return ['url'];
+  function formatsFor(src, ch) {
+    if ((ch && ch.url) || src.kind !== 'xtream') return ['url'];
     var allowed = src.formats || ['m3u8', 'ts'], out = [];
-    ['m3u8', 'ts'].forEach(function (f) { if (allowed.indexOf(f) >= 0) out.push(f); });
-    return out.length ? out : ['ts'];
+    // The TV plays a plain MPEG-TS stream straight away; many providers' HLS fails on its built-in player.
+    // So TS goes first, and whichever format last played for this account goes before that.
+    ['ts', 'm3u8'].forEach(function (f) { if (allowed.indexOf(f) >= 0) out.push(f); });
+    if (!out.length) out = ['ts'];
+    var good = store.get('fmt.' + src.id, '');
+    if (good && out.indexOf(good) > 0) { out.splice(out.indexOf(good), 1); out.unshift(good); }
+    return out;
   }
   function streamURL(ch, fmt) {
-    if (S.source.kind !== 'xtream') return ch.url;
+    if (ch.url || S.source.kind !== 'xtream') return ch.url;
     return S.source.server + '/live/' + encodeURIComponent(S.source.user) + '/' + encodeURIComponent(S.source.pass) + '/' + ch.id + '.' + fmt;
   }
   function setSpinner(on) { $('spinner').style.display = on ? 'block' : 'none'; }
@@ -694,7 +701,7 @@
     P.ch = ch;
     P.attempt = 0;
     P.forceHls = false;
-    P.fmts = formatsFor(S.source);
+    P.fmts = formatsFor(S.source, ch);
     pushRecent(ch);
     wantEPG(ch);
     updateHUD();
@@ -981,6 +988,39 @@
     showLogin('Signed out.');
   }
 
+  // ---------------------------------------------------------------- opened by a phone ("Play on TV")
+  // The phone asks the TV's own remote service to open this app with launch parameters:
+  //   { play: { id: <stream id> } }                 a channel of the account this TV is signed in to
+  //   { play: { url: <address>, name, logo } }       a channel from a playlist, played as it is
+  function launchParams() {
+    try {
+      var ps = window.PalmSystem || window.webOSSystem;
+      if (ps && ps.launchParams) return JSON.parse(ps.launchParams);
+    } catch (e) { dbg('launch params unreadable:', String(e.message || e).slice(0, 60)); }
+    return {};
+  }
+  function onLaunch(p) {
+    if (!p || !p.play) return;
+    dbg('opened by a phone:', JSON.stringify(p.play).slice(0, 140).replace(/(user|pass)[^,}]*/g, '$1…'));
+    S.pendingPlay = p.play;
+    runPending();
+  }
+  function runPending() {
+    var p = S.pendingPlay;
+    if (!p || !S.source || !S.chans.length || !B.list) return;   // waits for the channel list to load
+    S.pendingPlay = null;
+    var ch = null;
+    if (p.url) {
+      ch = { id: 'sent:' + p.url, num: 0, raw: p.name || '', name: p.name || 'Channel', q: '', icon: p.logo || '', cat: '', url: p.url, sent: true };
+      S.zap = [ch];
+    } else {
+      ch = S.byId[p.id] || null;
+      if (ch) S.zap = B.items.indexOf(ch) >= 0 ? B.items : S.chans;
+    }
+    if (!ch) { toast("That channel isn't in this TV's list. Refresh the channels in Settings.", 5000); return; }
+    startPlayer(S.zap.indexOf(ch));
+  }
+
   // ---------------------------------------------------------------- keys and lifecycle
   function keyName(e) {
     switch (e.keyCode) {
@@ -1009,6 +1049,12 @@
     else if (S.screen === 'settings') settingsKey(k);
   }, true);
 
+  document.addEventListener('webOSRelaunch', function (e) {
+    try { if (window.PalmSystem && window.PalmSystem.activate) window.PalmSystem.activate(); } catch (x) {}
+    var p = (e && e.detail && e.detail.play) ? e.detail : launchParams();
+    onLaunch(p);
+  });
+
   // Hands the provider its connection back when the app goes to the background
   var resumeCh = null;
   document.addEventListener('visibilitychange', function () {
@@ -1033,8 +1079,10 @@
       setSpinner(false);
       setStatus('');
       hideErr();
+      var used = P.fmts[P.attempt % P.fmts.length];
+      if (used && used !== 'url' && S.source && S.source.id) store.set('fmt.' + S.source.id, used);
       P.attempt = 0;
-      dbg('playing', v.videoWidth + 'x' + v.videoHeight);
+      dbg('playing', v.videoWidth + 'x' + v.videoHeight, used ? '(' + used + ')' : '');
     });
     v.addEventListener('waiting', function () { if (P.active) setSpinner(true); });
     v.addEventListener('error', function () {
@@ -1056,6 +1104,7 @@
       '| fetch:', typeof fetch, '|', navigator.userAgent.replace(/^Mozilla\/5.0 /, '').slice(0, 90));
     initLogin();
     initVideo();
+    onLaunch(launchParams());   // opened by a phone: remembered until the channel list is ready
     var src = store.get('source', null);
     if (src && src.dev && !CFG.dev) { store.del('source'); src = null; }   // a test sign-in never outlives a dev build
     if (!src && CFG.dev && CFG.dev.xtream) {

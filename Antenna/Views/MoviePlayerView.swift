@@ -121,9 +121,9 @@ struct MoviePlayerView: View {
                     if let s = movie.subtitle { Text(s).font(.system(size: 13)).foregroundStyle(.white.opacity(0.7)).lineLimit(1) }
                 }
                 Spacer()
-                if !model.cast.devices.isEmpty {
+                if !model.cast.antennaTVs.isEmpty {
                     Menu {
-                        ForEach(model.cast.devices) { tv in Button(tv.displayName) { model.moveMovieToTV(tv) } }
+                        ForEach(model.cast.antennaTVs) { tv in Button(tv.displayName) { model.moveMovieToTV(tv) } }
                     } label: { Label("Play on TV", systemImage: "tv") }
                     .menuStyle(.borderlessButton).fixedSize()
                     .padding(.horizontal, 12).frame(height: 32).background(.white.opacity(0.14), in: Capsule())

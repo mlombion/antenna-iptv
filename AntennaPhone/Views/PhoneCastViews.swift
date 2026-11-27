@@ -49,7 +49,7 @@ struct CastPicker: View {
                                     .frame(width: 36)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(tv.displayName).font(.system(size: 16, weight: .semibold))
-                                    Text("Antenna IPTV").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                                    Text(tv.isLG ? "LG webOS" : "Antenna IPTV").font(.system(size: 12)).foregroundStyle(Theme.muted)
                                 }
                                 Spacer()
                                 if model.cast.active == tv { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
@@ -62,7 +62,7 @@ struct CastPicker: View {
                 } header: {
                     Text("With Antenna")
                 } footer: {
-                    Text("The TV plays the channel itself, straight from your provider, and this phone becomes the remote. Antenna IPTV needs to be installed on the TV, on the same Wi-Fi.")
+                    Text("The TV plays the channel itself, straight from your provider, and this phone becomes the remote. Antenna IPTV needs to be installed on the TV, on the same Wi-Fi. The first time on an LG TV, accept this phone when the TV asks.")
                 }
 
                 // Apps can't start Screen Mirroring, so this says how; once it's on, the TV shows just the video.

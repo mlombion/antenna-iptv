@@ -14,6 +14,8 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_antenna._tcp</string>
+		<!-- LG TVs (webOS) announce themselves this way -->
+		<string>_airplay._tcp</string>
 	</array>
 	<!-- Keeps audio going when the screen locks or the app is in the background. -->
 	<key>UIBackgroundModes</key>
