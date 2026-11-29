@@ -120,6 +120,7 @@ final class AppModel {
     func start() async {
         guard phase == .launching else { return }
         TimeshiftBuffer.removeLeftovers()
+        setUpLGLink()
         clockTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(20))

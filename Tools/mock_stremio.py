@@ -140,6 +140,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({"subtitles": []})
         self.send({"error": "not found"}, 404)
 
+    def do_OPTIONS(self):
+        # A browser (the LG app tested on a desktop) asks before posting JSON across origins
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(length) or b"{}")

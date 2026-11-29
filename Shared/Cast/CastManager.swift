@@ -96,6 +96,8 @@ final class CastManager {
     @ObservationIgnored private var lgMovie: [String: Any]?
     /// Movie buttons the app handles itself for an LG TV ("next" finds the next episode's source; "stop" ends the session).
     @ObservationIgnored var onLGMovieCommand: ((String) -> Void)?
+    /// Added to everything sent to an LG TV, given the TV's address: how to reach this device, the Stremio sign-in.
+    @ObservationIgnored var lgLaunchExtras: ((String) -> [String: Any])?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -289,6 +291,8 @@ final class CastManager {
     /// Opens Antenna on an LG TV with a channel to play. The first time, the TV asks to accept this device.
     private func lgPlay(_ params: [String: Any], on device: Device) async throws {
         let host = try await host(of: device)
+        var params = params
+        for (k, v) in lgLaunchExtras?(host) ?? [:] where params[k] == nil { params[k] = v }
         do {
             try await LGLink.shared.launch(host: host, tv: device.name, params: params)
         } catch let e as LGLink.Failure {

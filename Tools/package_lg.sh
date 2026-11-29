@@ -20,6 +20,8 @@ cp -R LGwebOS/app "$STAGE/app"
 # Dev builds can also sign in to a test server (LG_DEV_MOCK=http://<mac>:8766, the test account of Tools/mock_xtream.py)
 DEVCFG=""
 [[ -n "$DEV" && -n "$LG_DEV_MOCK" ]] && DEVCFG=", dev: { xtream: { server: \"$LG_DEV_MOCK\", user: \"antenna-test\", pass: \"test1234\" } }"
+# LG_DEV_STREMIO=http://<mac>:8790 (dev builds only): Stremio sign-in and account from Tools/mock_stremio.py
+[[ -n "$DEV" && -n "$LG_DEV_STREMIO" ]] && DEVCFG="$DEVCFG, stremioApi: \"$LG_DEV_STREMIO/api/\", stremioLink: \"$LG_DEV_STREMIO/link/\""
 printf '// written by Tools/package_lg.sh\nwindow.ANTENNA_CFG = { logUrl: "%s", version: "%s"%s };\n' "$DEV" "$VERSION" "$DEVCFG" > "$STAGE/app/js/config.js"
 if [[ -n "$DEV" ]]; then OUT=.build/lg-dev; else OUT=Release; fi
 mkdir -p "$OUT"

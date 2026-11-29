@@ -198,6 +198,20 @@ html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--
 .ep-s { font-size: 24px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
 .ep-row.sel { border-color: var(--accent); background: rgba(27, 34, 48, 0.9); }
 
+/* Sources (Stremio add-ons) */
+#tSrcHead { position: absolute; left: 500px; right: 120px; top: 610px; font-size: 28px; color: var(--muted); display: none; }
+#tSrc { position: absolute; left: 480px; right: 100px; top: 670px; bottom: 30px; overflow: hidden; display: none; }
+#vtitle.sources #tSrcHead, #vtitle.sources #tSrc { display: block; }
+#vtitle.sources #tSeasons, #vtitle.sources #tEps { display: none !important; }
+.src-row { height: 104px; padding: 0 24px; display: flex; align-items: center; gap: 24px; border-radius: 18px; border: 3px solid transparent; }
+.src-row.dim { opacity: 0.45; }
+.src-body { flex: 1; min-width: 0; }
+.src-t { font-size: 29px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.src-s { font-size: 23px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
+.src-tag { flex: none; font-size: 21px; font-weight: 700; padding: 6px 14px; border-radius: 10px; background: var(--surface3); color: var(--muted); }
+.src-tag.tv { background: rgba(242, 181, 68, 0.18); color: var(--accent); }
+.src-row.sel { border-color: var(--accent); background: rgba(27, 34, 48, 0.92); }
+
 #vplayer { background: #000; }
 #vvideo { position: absolute; inset: 0; width: 1920px; height: 1080px; background: #000; object-fit: contain; }
 #vvideo::cue { font-size: 46px; line-height: 1.3; color: #fff; background: rgba(0, 0, 0, 0.62); font-family: inherit; }

@@ -467,6 +467,7 @@
   function railList() {
     var a = [{ k: 'search', name: 'Search' }];
     if (S.source && S.source.kind === 'xtream' && VOD) a.push({ k: 'movies', name: 'Movies' }, { k: 'series', name: 'Series' });
+    if (VOD && VOD.stremio) a.push({ k: 'stremio', name: 'Stremio' });
     a = a.concat([
       { k: 'fav', name: 'Favorites', n: S.favs.length },
       { k: 'recent', name: 'Recently watched', n: S.recents.length },
@@ -610,7 +611,7 @@
     var it = B.railItems[B.railIdx];
     if (!it || it.k.charAt(0) === '_') return;
     if (it.k === 'settings') { openSettings(); return; }
-    if (it.k === 'movies' || it.k === 'series') { VOD.open(it.k === 'movies' ? 'movie' : 'series'); return; }
+    if (it.k === 'movies' || it.k === 'series' || it.k === 'stremio') { VOD.open(it.k === 'movies' ? 'movie' : it.k); return; }
     if (it.k === 'search') {
       B.searching = true;
       var q = $('q');
@@ -632,7 +633,7 @@
     var it = B.railItems[i];
     // The channel list follows the cursor, like the sidebar of a TV app
     clearTimeout(B.catTimer);
-    if (it.k !== 'settings' && it.k !== 'search' && it.k !== 'movies' && it.k !== 'series') B.catTimer = setTimeout(function () { openCat(it.k); }, 160);
+    if (it.k !== 'settings' && it.k !== 'search' && it.k !== 'movies' && it.k !== 'series' && it.k !== 'stremio') B.catTimer = setTimeout(function () { openCat(it.k); }, 160);
   }
   function playFromList(i) {
     var ch = B.items[i];
@@ -1005,7 +1006,19 @@
     } catch (e) { dbg('launch params unreadable:', String(e.message || e).slice(0, 60)); }
     return {};
   }
+  // Every request from a phone says how to reach it (so torrents picked on the TV can stream through it) and
+  // carries its Stremio sign-in
+  function rememberPhone(ph) {
+    var list = store.get('phones', []).filter(function (x) { return x.url !== ph.url && x.name !== ph.name; });
+    list.unshift({ url: ph.url, name: ph.name || 'your phone', at: Date.now() });
+    store.set('phones', list.slice(0, 4));
+  }
   function onLaunch(p) {
+    if (p && p.phone && p.phone.url) rememberPhone(p.phone);
+    if (p && p.stremioKey && VOD && VOD.stremio && !VOD.stremio.signedIn) {
+      VOD.stremio.setKey(p.stremioKey, p.stremioEmail || '');
+      dbg('signed in to Stremio with the phone\'s account');
+    }
     if (p && p.vod && VOD) {
       dbg('movie from a phone:', String(p.vod.title || '').slice(0, 60));
       if (S.booted) VOD.launch(p.vod); else S.pendingVod = p.vod;   // after boot has picked its first screen
@@ -1142,7 +1155,9 @@
   function makeVod() {
     if (!window.AntennaVod) return null;
     try {
-      return window.AntennaVod({ $: $, el: el, store: store, S: S, dbg: dbg, toast: toast, getJSON: getJSON, getText: getText, xt: xt,
+      var stremio = null;
+      try { if (window.AntennaStremio) stremio = window.AntennaStremio({ store: store, dbg: dbg, S: S }); } catch (e) { dbg('Stremio failed to start:', String(e.message || e)); }
+      return window.AntennaVod({ stremio: stremio, $: $, el: el, store: store, S: S, dbg: dbg, toast: toast, getJSON: getJSON, getText: getText, xt: xt,
         friendly: friendly, isAdult: isAdult, norm: norm, ListView: ListView, show: show, goLive: goLive, goBack: goBack,
         leaveLive: leavePlayer, toggleDebug: toggleDebug });
     } catch (e) { dbg('Movies & Series failed to start:', String(e.message || e)); return null; }

@@ -42,6 +42,43 @@ final class LGMovieSession {
 }
 
 extension AppModel {
+    /// What every request to an LG TV carries, and the torrents a TV asks this device to stream.
+    func setUpLGLink() {
+        #if os(iOS)
+        let name = UIDevice.current.name
+        #else
+        let name = Host.current().localizedName ?? "Mac"
+        #endif
+        cast.startBrowsing()   // so a torrent asked for by the TV finds the TV even if Play on TV wasn't opened yet
+        cast.lgLaunchExtras = { [weak self] host in
+            var extra: [String: Any] = [:]
+            if let phone = PhoneLink.shared.phoneInfo(toward: host, name: name) { extra["phone"] = phone }
+            if let key = self?.stremio.authKey { extra["stremioKey"] = key; extra["stremioEmail"] = self?.stremio.email ?? "" }
+            return extra
+        }
+        PhoneLink.shared.torrentRequestHandler = { [weak self] body in
+            // The server's worker thread waits for the answer while the main actor starts the session
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated { self?.torrentRequestedByTV(body) ?? ["ok": false, "error": "Antenna isn't ready on this phone."] }
+            }
+        }
+    }
+
+    /// A torrent picked on the LG TV: this device downloads it and sends it to the TV, as if it had been picked here.
+    private func torrentRequestedByTV(_ body: [String: Any]) -> [String: Any] {
+        guard let m = body["meta"] as? [String: Any], let meta = StremioMeta(m),
+              let videoID = body["videoId"] as? String, let raw = body["stream"] as? [String: Any],
+              let stream = StremioStream(raw, addonName: (body["addon"] as? String) ?? "Stremio") else {
+            return ["ok": false, "error": "The phone didn't understand that source."]
+        }
+        guard let tv = cast.devices.first(where: \.isLG) else {
+            return ["ok": false, "error": "The phone doesn't see the TV yet. Open Play on TV on the phone once, then try again."]
+        }
+        let startAt = ((body["startAt"] as? NSNumber)?.doubleValue ?? 0) / 1000
+        castMovieToLG(meta: meta, detail: nil, video: nil, videoID: videoID, stream: stream, startAt: startAt, to: tv)
+        return ["ok": true]
+    }
+
     /// Sends a source from Movies & Series to an LG TV, at `startAt` seconds (else where it was left).
     func castMovieToLG(meta: StremioMeta, detail: StremioMetaDetail?, video: StremioVideo?, videoID: String,
                        stream: StremioStream, startAt: TimeInterval?, to tv: CastManager.Device) {

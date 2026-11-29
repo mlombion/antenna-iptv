@@ -6,6 +6,9 @@ import Foundation
 ///   listener of its own to send them to, so they ride back on its reports.
 /// - `/<token>/media/<name>`: the video, relayed from somewhere only this device can read: the torrent engine's
 ///   loopback server, or a source that needs its own request headers.
+/// - `/p/<pair key>/torrent?d=<json>`: the TV asks this device to stream a torrent picked on the TV (a TV app can't
+///   download torrents). The pair key is this device's own, kept for good, and reaches the TV with every request
+///   this device sends it.
 /// Every address carries a random token that changes with each movie, so nothing else on the network can use it.
 final class PhoneLink: @unchecked Sendable {
     static let shared = PhoneLink()
@@ -18,6 +21,24 @@ final class PhoneLink: @unchecked Sendable {
     private var mediaHeaders: [String: String] = [:]
     private var pending: [[String: Any]] = []
     private var reportHandler: (@Sendable ([String: Any]) -> Void)?
+    /// A torrent picked on the TV: answers `["ok": true]` or `["ok": false, "error": …]`. Runs off the main thread.
+    var torrentRequestHandler: (@Sendable ([String: Any]) -> [String: Any])?
+    private let pairKey: String = {
+        if let k = UserDefaults.standard.string(forKey: "phoneLinkPairKey"), k.count >= 32 { return k }
+        var bytes = [UInt8](repeating: 0, count: 16)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let k = bytes.map { String(format: "%02x", $0) }.joined()
+        UserDefaults.standard.set(k, forKey: "phoneLinkPairKey")
+        return k
+    }()
+
+    /// How the TV reaches this device later (for torrents picked on the TV): `{url, name}`.
+    func phoneInfo(toward host: String, name: String) -> [String: String]? {
+        try? listen()
+        lock.lock(); let p = port; lock.unlock()
+        guard p > 0, let ip = Self.localAddress(toward: host) else { return nil }
+        return ["url": "http://\(ip):\(p)/p/\(pairKey)", "name": name]
+    }
 
     struct Failure: LocalizedError {
         let message: String
@@ -74,8 +95,13 @@ final class PhoneLink: @unchecked Sendable {
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_addr.s_addr = INADDR_ANY
-        addr.sin_port = 0
-        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        // The same port each time when it's free, so the address the TV keeps still works after this app restarts
+        addr.sin_port = UInt16(8783).bigEndian
+        var bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        if bound != 0 {
+            addr.sin_port = 0
+            bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        }
         guard bound == 0, Darwin.listen(fd, 16) == 0 else { close(fd); throw Failure(message: "Couldn't open a connection for the TV.") }
         var len = socklen_t(MemoryLayout<sockaddr_in>.size)
         _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) } }
@@ -109,6 +135,16 @@ final class PhoneLink: @unchecked Sendable {
         guard parts.count >= 2, let url = URLComponents(string: String(parts[1])) else { return }
         let method = String(parts[0])
         let segments = url.path.split(separator: "/").map(String.init)
+        if segments.count == 3, segments[0] == "p", segments[1] == pairKey, segments[2] == "torrent" {
+            let d = url.queryItems?.first { $0.name == "d" }?.value ?? "{}"
+            let body = (try? JSONSerialization.jsonObject(with: Data(d.utf8))) as? [String: Any] ?? [:]
+            let answer = torrentRequestHandler?(body) ?? ["ok": false, "error": "Open Antenna on this phone and try again."]
+            let reply = (try? JSONSerialization.data(withJSONObject: answer)) ?? Data("{}".utf8)
+            write(fd, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n"
+                + "Content-Length: \(reply.count)\r\nConnection: close\r\n\r\n")
+            _ = Self.writeAll(fd, reply)
+            return
+        }
         lock.lock(); let t = token; lock.unlock()
         guard segments.count >= 2, !t.isEmpty, segments[0] == t else {
             write(fd, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return
