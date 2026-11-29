@@ -764,26 +764,51 @@
       vids.sort(function (a, b) { return b.len - a.len; });
       return vids[0].i;
     }
-    function playViaNas(s) {
+    // Torrent search through the NAS's VPN finds nothing from DHT alone, so public trackers always go with it
+    // (the phone's torrent engine adds the same ones)
+    var TRACKERS = ['udp://tracker.opentrackr.org:1337/announce', 'udp://open.stealth.si:80/announce', 'udp://tracker.torrent.eu.org:451/announce',
+      'udp://exodus.desync.com:6969/announce', 'udp://explodie.org:6969', 'udp://open.demonii.com:1337/announce',
+      'udp://tracker.openbittorrent.com:6969/announce', 'udp://tracker.dler.org:6969/announce'];
+    function playViaNas(s, retried) {
       var base = nas(), f = T.srcFor, hash = String(s.infoHash).toLowerCase();
-      $('tSrcHead').textContent = 'Starting the torrent on your NAS…';
-      toast('Starting on your NAS…', 4000);
-      var sources = (s.sources || []).concat(['dht:' + hash]);
+      $('tSrcHead').textContent = retried ? 'Trying the NAS again…' : 'Starting the torrent on your NAS…';
+      if (!retried) toast('Starting on your NAS…', 4000);
+      var sources = (s.sources || []).slice(), seen = {};
+      TRACKERS.forEach(function (t) { sources.push('tracker:' + t); });
+      sources.push('dht:' + hash);
+      sources = sources.filter(function (x) { if (seen[x]) return false; seen[x] = 1; return true; });
       var x = new XMLHttpRequest();
       x.open('POST', base + '/' + hash + '/create', true);
       x.setRequestHeader('Content-Type', 'application/json');
-      x.timeout = 60000;
+      x.timeout = 30000;
+      function stuck(why) {
+        dbg('nas torrent', hash.slice(0, 8), why);
+        if (!retried) {
+          // A torrent the server already holds keeps the peer sources it started with: drop it and start over
+          var r = new XMLHttpRequest();
+          r.open('GET', base + '/' + hash + '/remove', true);
+          r.timeout = 8000;
+          r.onload = r.onerror = r.ontimeout = function () { playViaNas(s, true); };
+          r.send();
+          return;
+        }
+        toast("Your NAS couldn't find people sharing this one. Pick another source.", 6000);
+        $('tSrcHead').textContent = 'No one is sharing that source right now. Pick another one.';
+      }
       x.onload = function () {
         var j = null;
         try { j = JSON.parse(x.responseText); } catch (e) {}
         var files = (j && j.files) || [];
+        if (!files.length) { stuck('no files'); return; }
         var idx = pickFile(files, s, f.ep);
         if (idx < 0) { toast("Couldn't find the video in that torrent. Pick another source.", 5000); $('tSrcHead').textContent = 'No video in that torrent.'; return; }
         var file = files[idx] || {};
         dbg('nas torrent', hash.slice(0, 8), 'file', idx, String(file.name || file.path || '').slice(0, 60));
         playStremio({ url: base + '/' + hash + '/' + idx, addon: s.addon, group: s.group, filename: file.name || s.filename, size: +file.length || s.size, raw: s.raw });
       };
-      x.onerror = x.ontimeout = function () {
+      x.ontimeout = function () { stuck('timed out'); };
+      x.onerror = function () {
+        // The server itself didn't answer (NAS off): the phone can still do it
         nasState.ok = false; nasState.at = Date.now();
         toast("Your NAS didn't answer. Trying your phone instead.", 4000);
         askPhone(s);
