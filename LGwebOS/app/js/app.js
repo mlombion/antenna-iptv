@@ -941,6 +941,7 @@
       { label: 'Source', sub: src ? (src.kind === 'xtream' ? src.name + '  ·  ' + (src.maxConnections || 1) + ' connection' + ((src.maxConnections || 1) > 1 ? 's' : '') : src.name) : '' },
       { label: 'Adult categories', sub: S.hideAdult ? 'Hidden' : 'Shown', act: toggleAdult },
       { label: 'Refresh channels', act: refreshLineup },
+      { label: 'Torrent server (NAS)', sub: store.get('torrentServer', '') || 'Not set', act: editNas },
       { label: 'Switch source or sign out', act: signOut },
       { label: 'Show debug log', sub: debugOn ? 'On' : 'Off', act: function () { toggleDebug(); paintSettings(); } },
       { label: 'About', sub: about }
@@ -958,6 +959,24 @@
       list.appendChild(r);
     });
     $('set-foot').textContent = 'Back to return to your channels';
+  }
+  // Stremio's streaming server on the home network (a NAS): torrents picked on the TV play through it
+  function editNas() {
+    var f = $('f-nas'), inp = $('in-nas');
+    f.style.display = 'flex';
+    f.classList.add('focus');
+    inp.value = store.get('torrentServer', '') || 'http://';
+    inp.focus();
+  }
+  function saveNas(v) {
+    var s = String(v || '').trim().replace(/\/+$/, '');
+    if (s === 'http:' || s === 'http://') s = '';
+    if (s && !/^https?:\/\//i.test(s)) s = 'http://' + s;
+    if (s && !/:\d+$/.test(s.replace(/^https?:\/\//i, ''))) s += ':11470';
+    store.set('torrentServer', s);
+    $('f-nas').style.display = 'none';
+    paintSettings();
+    toast(s ? 'Torrent server: ' + s : 'Torrent server removed', 2500);
   }
   function openSettings() { T.i = 0; show('settings'); paintSettings(); }
   function settingsKey(k) {
@@ -1015,6 +1034,7 @@
   }
   function onLaunch(p) {
     if (p && p.phone && p.phone.url) rememberPhone(p.phone);
+    if (p && typeof p.torrentServer === 'string') { store.set('torrentServer', p.torrentServer.replace(/\/+$/, '')); dbg('torrent server set'); }
     if (p && p.stremioKey && VOD && VOD.stremio && !VOD.stremio.signedIn) {
       VOD.stremio.setKey(p.stremioKey, p.stremioEmail || '');
       dbg('signed in to Stremio with the phone\'s account');
@@ -1169,6 +1189,10 @@
       '| fetch:', typeof fetch, '|', navigator.userAgent.replace(/^Mozilla\/5.0 /, '').slice(0, 90));
     initLogin();
     initVideo();
+    $('in-nas').addEventListener('keydown', function (e) {
+      if (e.keyCode === 13) { e.preventDefault(); $('in-nas').blur(); saveNas($('in-nas').value); }
+      else if (e.keyCode === 461 || e.keyCode === 27) { e.preventDefault(); $('in-nas').blur(); $('f-nas').style.display = 'none'; }
+    });
     VOD = makeVod();
     if (CFG.logUrl) dbg('launch params:', JSON.stringify(launchParams()).slice(0, 200).replace(/(user|pass)[^,}]*/g, '$1…'), '| movies module:', !!VOD);
     onLaunch(launchParams());   // opened by a phone: remembered until the channel list is ready

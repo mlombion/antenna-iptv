@@ -650,8 +650,22 @@
     function epOk(ep) { if (ep.vid) showSources(ep, stResume(ep.vid)); else playEpisode(ep, true); }
 
     // The sources every add-on has for this movie or episode
+    // A torrent server on the home network (Stremio's own, e.g. on a NAS): Settings, Torrent server
+    function nas() { return String(store.get('torrentServer', '') || '').replace(/\/+$/, ''); }
+    var nasState = { ok: null, at: 0 };
+    function checkNas() {
+      if (!nas() || Date.now() - nasState.at < 60000) return;
+      nasState.at = Date.now();
+      var x = new XMLHttpRequest();
+      x.open('GET', nas() + '/settings', true);
+      x.timeout = 3000;
+      x.onload = function () { nasState.ok = x.status === 200; };
+      x.onerror = x.ontimeout = function () { nasState.ok = false; dbg('torrent server not answering'); };
+      x.send();
+    }
     function srcKind(s) {
       if (s.url && !s.headers && /^https?:/i.test(s.url)) return 'tv';
+      if (s.infoHash && nas() && nasState.ok !== false) return 'nas';
       if (s.infoHash || (s.url && s.headers)) return 'phone';
       return 'none';
     }
@@ -661,11 +675,13 @@
       body.appendChild(el('div', 'src-t', (s.addon + '  ·  ' + String(s.name || '').replace(/\n/g, ' ')).trim()));
       body.appendChild(el('div', 'src-s', String(s.title || '').replace(/\n/g, '  ·  ')));
       r.appendChild(body);
-      r.appendChild(el('div', 'src-tag ' + x.kind, x.kind === 'tv' ? 'Plays on the TV' : x.kind === 'phone' ? 'Through your phone' : 'Opens elsewhere'));
+      r.appendChild(el('div', 'src-tag ' + (x.kind === 'nas' ? 'tv' : x.kind),
+        x.kind === 'tv' ? 'Plays on the TV' : x.kind === 'nas' ? 'Plays on the TV · NAS' : x.kind === 'phone' ? 'Through your phone' : 'Opens elsewhere'));
       return r;
     }
     function showSources(ep, startAt) {
-      var it = T.item, vid = ep ? ep.vid : it.id, req = ++T.srcReq, counts = { tv: 0, phone: 0, none: 0 };
+      checkNas();
+      var it = T.item, vid = ep ? ep.vid : it.id, req = ++T.srcReq, counts = { tv: 0, nas: 0, phone: 0, none: 0 };
       T.srcFor = { ep: ep, startAt: startAt || 0, vid: vid };
       T.srcList = [];
       T.srcBack = T.zone === 'eps' ? 'eps' : 'btns';
@@ -685,7 +701,7 @@
       ST.sources(it.type, vid, function (addon, list) {
         if (req !== T.srcReq || !list) return;
         list.forEach(function (s) { var k = srcKind(s); counts[k]++; T.srcList.push({ s: s, kind: k }); });
-        var order = { tv: 0, phone: 1, none: 2 };
+        var order = { tv: 0, nas: 0, phone: 1, none: 2 };
         T.srcList.sort(function (a, b) { return order[a.kind] - order[b.kind]; });
         T.src.setItems(T.srcList, T.src.sel);
         T.src.setActive(T.zone === 'src');
@@ -694,7 +710,7 @@
         if (req !== T.srcReq) return;
         $('tSrcHead').textContent = !n ? 'None of your add-ons has sources for ' + what + '.'
           : !T.srcList.length ? 'No sources found for ' + what + '.'
-          : T.srcList.length + ' sources for ' + what + ':  ' + counts.tv + ' play on the TV,  ' + counts.phone + ' through your phone';
+          : T.srcList.length + ' sources for ' + what + ':  ' + (counts.tv + counts.nas) + ' play on the TV' + (counts.phone ? ',  ' + counts.phone + ' through your phone' : '');
       });
     }
     function closeSources() {
@@ -707,6 +723,7 @@
     function pickSource(x) {
       if (!x) return;
       if (x.kind === 'tv') playStremio(x.s);
+      else if (x.kind === 'nas') playViaNas(x.s);
       else if (x.kind === 'phone') askPhone(x.s);
       else toast('This source only opens outside Antenna. Pick another one.', 3000);
     }
@@ -732,6 +749,48 @@
         report();
       });
     }
+    // A torrent through the home torrent server: it downloads (over its own VPN, if it has one) and streams here
+    var VIDEO_EXT = /\.(mkv|mp4|m4v|avi|mov|webm|ts|m2ts|wmv|mpg|mpeg|flv)$/i;
+    function pickFile(files, s, ep) {
+      if (s.fileIdx != null && files[s.fileIdx]) return s.fileIdx;
+      var vids = [];
+      files.forEach(function (f, i) { var n = f.name || f.path || ''; if (VIDEO_EXT.test(n)) vids.push({ i: i, n: n, len: +f.length || 0 }); });
+      if (!vids.length) return -1;
+      if (ep && ep.season != null && ep.num) {
+        var re = new RegExp('s0*' + ep.season + '[ ._-]*e0*' + ep.num + '(?!\\d)', 'i'), re2 = new RegExp('(^|\\D)' + ep.season + 'x0*' + ep.num + '(?!\\d)', 'i');
+        var m = vids.filter(function (v) { return re.test(v.n) || re2.test(v.n); });
+        if (m.length) vids = m;
+      }
+      vids.sort(function (a, b) { return b.len - a.len; });
+      return vids[0].i;
+    }
+    function playViaNas(s) {
+      var base = nas(), f = T.srcFor, hash = String(s.infoHash).toLowerCase();
+      $('tSrcHead').textContent = 'Starting the torrent on your NAS…';
+      toast('Starting on your NAS…', 4000);
+      var sources = (s.sources || []).concat(['dht:' + hash]);
+      var x = new XMLHttpRequest();
+      x.open('POST', base + '/' + hash + '/create', true);
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.timeout = 60000;
+      x.onload = function () {
+        var j = null;
+        try { j = JSON.parse(x.responseText); } catch (e) {}
+        var files = (j && j.files) || [];
+        var idx = pickFile(files, s, f.ep);
+        if (idx < 0) { toast("Couldn't find the video in that torrent. Pick another source.", 5000); $('tSrcHead').textContent = 'No video in that torrent.'; return; }
+        var file = files[idx] || {};
+        dbg('nas torrent', hash.slice(0, 8), 'file', idx, String(file.name || file.path || '').slice(0, 60));
+        playStremio({ url: base + '/' + hash + '/' + idx, addon: s.addon, group: s.group, filename: file.name || s.filename, size: +file.length || s.size, raw: s.raw });
+      };
+      x.onerror = x.ontimeout = function () {
+        nasState.ok = false; nasState.at = Date.now();
+        toast("Your NAS didn't answer. Trying your phone instead.", 4000);
+        askPhone(s);
+      };
+      x.send(JSON.stringify({ torrent: { infoHash: hash }, peerSearch: { sources: sources, min: 40, max: 150 } }));
+    }
+
     // Torrents (and sources that need their own request headers) download on the phone, which streams them here
     function askPhone(s) {
       var phones = store.get('phones', []), m = stMetaNow(), f = T.srcFor;
@@ -1242,7 +1301,8 @@
       toast('Finding S' + next.season + ' · E' + next.num + '…', 4000);
       ST.sources(T.item.type, next.vid, function (a, list) {
         (list || []).forEach(function (s) {
-          if (srcKind(s) !== 'tv') return;
+          var k = srcKind(s);
+          if (k !== 'tv' && k !== 'nas') return;
           if (!found && grp && s.group === grp) found = s;
           if (!same && s.addon === addon) same = s;
           if (!any) any = s;
@@ -1250,7 +1310,8 @@
       }).then(function () {
         var s = found || same || any;
         T.srcFor = { ep: next, startAt: 0, vid: next.vid };
-        if (s) playStremio(s);
+        if (s && !s.url && s.infoHash) playViaNas(s);
+        else if (s) playStremio(s);
         else { finish(true); showSources(next, 0); }
       });
     }
