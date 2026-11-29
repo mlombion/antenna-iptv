@@ -97,7 +97,9 @@ final class AppModel {
     /// The movie is in the floating window (Mac) or Apple's picture in picture (iPhone).
     var isMoviePiP = false
     @ObservationIgnored var movieTask: Task<Void, Never>?
-    private(set) var castError: String?
+    /// A movie or episode playing on an LG TV (LGMovieCast.swift).
+    @ObservationIgnored var lgMovie: LGMovieSession?
+    var castError: String?
     private(set) var playing: Channel?
     private(set) var zapList: [Channel] = []
     @ObservationIgnored private var zapTask: Task<Void, Never>?
@@ -751,6 +753,7 @@ final class AppModel {
 
     func castChannel(_ channel: Channel, to tv: CastManager.Device) {
         castError = nil
+        endLGMovie(stopTV: false)   // the TV switches from the movie to the channel by itself
         // Free the subscription's connection before the TV asks for it.
         if playing != nil { stopPlaying() }
         castingChannel = channel
@@ -782,6 +785,10 @@ final class AppModel {
         castError = nil
         if playing != nil { stopPlaying() }
         castingChannel = nil
+        if tv.isLG {
+            castMovieToLG(meta: meta, detail: nil, video: nil, videoID: videoID, stream: stream, startAt: nil, to: tv)
+            return
+        }
         let body = stremio.castBody(meta: meta, videoID: videoID, episodeTitle: episodeTitle, stream: stream)
         Task {
             do {
@@ -813,6 +820,7 @@ final class AppModel {
     /// Stops the TV; optionally carries on watching here.
     func stopCasting(resumeHere: Bool) {
         let channel = castingChannel
+        endLGMovie(stopTV: true)
         cast.disconnect(stopTV: true)
         castingChannel = nil
         if resumeHere, let channel {

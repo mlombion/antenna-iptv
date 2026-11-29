@@ -173,7 +173,8 @@ extension AppModel {
 
     func stopMovie() { finishMovie() }
 
-    private func finishMovie() {
+    /// `keepTorrent`: the movie moves to an LG TV, which streams the same torrent through this device.
+    func finishMovie(keepTorrent: Bool = false) {
         guard let p = movie else { return }
         if isMoviePiP {
             isMoviePiP = false
@@ -187,7 +188,7 @@ extension AppModel {
         UIApplication.shared.isIdleTimerDisabled = false
         p.endBackgroundTask()
         #endif
-        if p.stream.isTorrent { DispatchQueue.global().async { TorrentStreamer.shared.stop() } }
+        if p.stream.isTorrent && !keepTorrent { DispatchQueue.global().async { TorrentStreamer.shared.stop() } }
     }
 
     private func saveMovieProgress(final: Bool) {
@@ -244,6 +245,11 @@ extension AppModel {
         guard let p = movie else { return }
         let at = vod.time
         let meta = p.detail?.meta ?? p.meta
+        if tv.isLG {
+            finishMovie(keepTorrent: true)
+            castMovieToLG(meta: p.meta, detail: p.detail, video: p.episode, videoID: p.videoID, stream: p.stream, startAt: at, to: tv)
+            return
+        }
         finishMovie()
         let body = stremio.castBody(meta: meta, videoID: p.videoID, episodeTitle: p.episode?.title, stream: p.stream, startAt: at)
         Task {

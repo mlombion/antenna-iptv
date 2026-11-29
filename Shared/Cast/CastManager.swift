@@ -91,6 +91,11 @@ final class CastManager {
     @ObservationIgnored private var antennaFound: [Device] = []
     @ObservationIgnored private var lgFound: [Device] = []
     @ObservationIgnored private var baseURL: URL?
+    /// A movie playing on an LG TV: what the phone knows about it (title, poster, whether a next episode exists).
+    /// The TV's reports (through PhoneLink) fill in the rest, as `status.vod`, so the movie remote works unchanged.
+    @ObservationIgnored private var lgMovie: [String: Any]?
+    /// Movie buttons the app handles itself for an LG TV ("next" finds the next episode's source; "stop" ends the session).
+    @ObservationIgnored var onLGMovieCommand: ((String) -> Void)?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -151,8 +156,7 @@ final class CastManager {
         }
     }
 
-    /// The TVs that run the Antenna TV app (not the LG ones): the ones the phone remote, movies and the Stremio
-    /// hand-off can use.
+    /// The TVs that run the Antenna TV app (not the LG ones): the ones the pointer remote can drive.
     var antennaTVs: [Device] { devices.filter { !$0.isLG } }
 
     func stopBrowsing() {
@@ -295,8 +299,70 @@ final class CastManager {
         attach(device)
     }
 
-    /// Stop and volume for an LG TV (it has no status to read, so nothing else to send).
-    private func lgCommand(_ action: String, on device: Device) {
+    /// A movie or episode for an LG TV: opens Antenna there with it. `info` is what the phone's remote shows until the
+    /// TV's first report: id, type, title, subtitle, poster, hasNext.
+    func lgPlayMovie(_ params: [String: Any], info: [String: Any], on device: Device) async throws {
+        isSending = true
+        defer { isSending = false }
+        try await lgPlay(["vod": params], on: device)
+        lgMovieStarting(info, on: device, step: "Starting on the TV")
+    }
+
+    /// Shows the movie on this device's remote while it gets ready (a torrent starts on the phone first).
+    func lgMovieStarting(_ info: [String: Any], on device: Device, step: String) {
+        if active != device { attach(device) }
+        lgMovie = info
+        lgMovieReport(["state": "loading", "step": step, "pos": 0, "dur": 0])
+    }
+
+    /// What the TV last said about the movie, turned into the same status an Antenna TV app sends.
+    func lgMovieReport(_ r: [String: Any]) {
+        guard let info = lgMovie, let tv = active, tv.isLG else { return }
+        func tracks(_ any: Any?) -> [[String: Any]] {
+            ((any as? [[String: Any]]) ?? []).map { ["key": "\($0["key"] ?? "")", "label": "\($0["label"] ?? "")", "on": ($0["on"] as? Bool) ?? false] }
+        }
+        let state = (r["state"] as? String) ?? "loading"
+        var vod: [String: Any] = [
+            "id": info["id"] ?? "", "type": info["type"] ?? "movie", "title": info["title"] ?? "Movie",
+            "state": state == "stopped" ? "ended" : state,
+            "positionMs": (r["pos"] as? NSNumber)?.doubleValue ?? 0, "durationMs": (r["dur"] as? NSNumber)?.doubleValue ?? 0,
+            "hasNext": (info["hasNext"] as? Bool) ?? false,
+            "subtitles": tracks(r["subs"]), "audio": tracks(r["audio"]),
+        ]
+        if let s = info["subtitle"] as? String { vod["subtitle"] = s }
+        if let p = info["poster"] as? String { vod["poster"] = p }
+        if let s = r["step"] as? String, !s.isEmpty { vod["step"] = s }
+        if let e = r["error"] as? String, !e.isEmpty { vod["error"] = e }
+        let json: [String: Any] = ["name": tv.displayName, "signedIn": true, "state": "vod", "vod": vod]
+        guard let data = try? JSONSerialization.data(withJSONObject: json),
+              let s = try? JSONDecoder().decode(Status.self, from: data) else { return }
+        if s != status { status = s }
+    }
+
+    /// The movie on the LG TV is over (or a channel replaced it).
+    func lgMovieEnded() {
+        lgMovie = nil
+        if active?.isLG == true { status = nil }
+    }
+
+    var isLGMovie: Bool { lgMovie != nil && active?.isLG == true }
+
+    /// Stop and volume for an LG TV; movie buttons go to the TV with its next report.
+    private func lgCommand(_ action: String, _ extra: [String: Any], on device: Device) {
+        if lgMovie != nil {
+            switch action {
+            case "next", "stop":
+                if action == "stop" { PhoneLink.shared.send(["action": "stop"]) }
+                onLGMovieCommand?(action)
+                return
+            case "pause", "back10", "back30", "fwd10", "fwd30", "seekTo", "subtitle", "audio", "mute":
+                var c = extra
+                c["action"] = action
+                PhoneLink.shared.send(c)
+                return
+            default: break
+            }
+        }
         Task {
             guard let host = try? await host(of: device) else { return }
             switch action {
@@ -316,7 +382,7 @@ final class CastManager {
     }
 
     func command(_ action: String, _ extra: [String: Any] = [:]) {
-        if let tv = active, tv.isLG { lgCommand(action, on: tv); return }
+        if let tv = active, tv.isLG { lgCommand(action, extra, on: tv); return }
         guard let baseURL else { return }
         var body = extra
         body["action"] = action
@@ -334,6 +400,7 @@ final class CastManager {
         pollTask?.cancel()
         active = nil
         status = nil
+        lgMovie = nil
     }
 
     // MARK: Plumbing

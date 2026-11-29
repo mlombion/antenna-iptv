@@ -136,9 +136,9 @@ struct PhoneMoviePlayerView: View {
                             .background(.white.opacity(0.15), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    if !model.cast.antennaTVs.isEmpty {
+                    if !model.cast.devices.isEmpty {
                         Menu {
-                            ForEach(model.cast.antennaTVs) { tv in
+                            ForEach(model.cast.devices) { tv in
                                 Button { model.moveMovieToTV(tv); dismiss() } label: { Label(tv.displayName, systemImage: "tv") }
                             }
                         } label: {

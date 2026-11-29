@@ -575,7 +575,7 @@ private struct SourcesList: View {
                 Text(pending > 0 ? "\(pending) add-on\(pending == 1 ? "" : "s") looking…" : shown.count < all.count ? "\(shown.count) of \(all.count) shown" : "")
                     .font(.system(size: 12)).foregroundStyle(Theme.faint)
             }
-            Text(model.cast.antennaTVs.isEmpty ? "Tap a source to play it." : "Tap a source to play it here or on your TV.")
+            Text(model.cast.devices.isEmpty ? "Tap a source to play it." : "Tap a source to play it here or on your TV.")
                 .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
             if !all.isEmpty { SourceFilterBar(all: all) }
             if !all.isEmpty, shown.isEmpty { Text("None of the sources match these filters.").foregroundStyle(Theme.muted) }
@@ -600,7 +600,7 @@ private struct SourcesList: View {
         .confirmationDialog("Play on", isPresented: Binding(get: { chooseFor != nil }, set: { if !$0 { chooseFor = nil } }),
                             titleVisibility: .visible, presenting: chooseFor) { st in
             Button("This iPhone") { playHere(st) }
-            ForEach(model.cast.antennaTVs) { tv in
+            ForEach(model.cast.devices) { tv in
                 Button(tv.displayName) { model.castStremio(meta: meta, videoID: videoID, episodeTitle: episodeTitle, stream: st, to: tv) }
             }
         }
@@ -608,7 +608,7 @@ private struct SourcesList: View {
 
     /// With a TV around, ask where; otherwise play here.
     private func send(_ st: StremioStream) {
-        if model.cast.antennaTVs.isEmpty { playHere(st) } else { chooseFor = st }
+        if model.cast.devices.isEmpty { playHere(st) } else { chooseFor = st }
     }
 
     private func playHere(_ st: StremioStream) {

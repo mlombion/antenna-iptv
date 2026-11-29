@@ -87,11 +87,67 @@
     </div>
   </section>
 
+  <!-- Movies & Series -->
+  <section id="vod" class="screen">
+    <aside id="vrail">
+      <div class="brand">
+        <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round"><circle cx="24" cy="24" r="4" fill="currentColor" stroke="none"/><path d="M16.5 31.5a10.6 10.6 0 0 1 0-15M31.5 16.5a10.6 10.6 0 0 1 0 15M10.4 37.6a19 19 0 0 1 0-27.2M37.6 10.4a19 19 0 0 1 0 27.2"/></g></svg>
+        <span id="vKind">Movies</span>
+      </div>
+      <div id="vrailList"></div>
+    </aside>
+    <main id="vmain">
+      <header id="vHead">
+        <h1 id="vTitle"></h1>
+        <span id="vCount"></span>
+        <input id="vq" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search by name">
+      </header>
+      <div id="vGrid"></div>
+      <div id="vEmpty"></div>
+      <footer class="vkeys">
+        <span><b class="k">OK</b> Open</span>
+        <span><b class="k">◀</b> Categories</span>
+        <span><b class="k">Back</b> Live TV</span>
+      </footer>
+    </main>
+  </section>
+
+  <!-- A movie's or a series' page -->
+  <section id="vtitle" class="screen">
+    <div id="tBack"></div>
+    <div id="tShade"></div>
+    <div id="tPoster"></div>
+    <div id="tInfo">
+      <h1 id="tName"></h1>
+      <div id="tMeta"></div>
+      <p id="tPlot"></p>
+      <div id="tBtns"></div>
+    </div>
+    <div id="tSeasons"></div>
+    <div id="tEps"></div>
+  </section>
+
+  <!-- Movie player -->
+  <section id="vplayer" class="screen">
+    <video id="vvideo" autoplay playsinline></video>
+    <div id="vspin"></div>
+    <div id="vosd">
+      <div class="v-title"><span id="vName"></span><span id="vSub"></span></div>
+      <div class="v-bar"><i id="vBuf"></i><i id="vFill"></i></div>
+      <div class="v-times"><span id="vNow"></span><span id="vState"></span><span id="vDur"></span></div>
+      <div class="v-keys"><span>OK Pause</span><span>◀ ▶ Rewind / Forward</span><span>▼ Subtitles and audio</span><span>Back Stop</span></div>
+    </div>
+    <div id="vpanel"><div id="vpanelList"></div></div>
+    <div id="vnext"><div id="vnextT"></div><div id="vnextS"></div></div>
+    <div id="vErr"><h2></h2><p></p></div>
+  </section>
+
   <div id="toast"></div>
   <pre id="debug"></pre>
 </div>
 <script src="js/config.js"></script>
 <script src="vendor/hls.min.js"></script>
+<script src="js/vod.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

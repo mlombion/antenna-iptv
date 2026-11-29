@@ -131,6 +131,15 @@ final class TorrentStreamer: @unchecked Sendable {
         return Opened(url: url, fileName: file.name, size: file.size)
     }
 
+    /// The torrent already streaming, when it's this one (a movie moving from this device to a TV keeps its download).
+    func current(infoHash: String) -> Opened? {
+        lock.lock(); let a = current; let p = port; lock.unlock()
+        guard let a, a.hash == infoHash.lowercased(), p > 0 else { return nil }
+        let name = (a.relativePath as NSString).lastPathComponent
+        guard let url = URL(string: "http://127.0.0.1:\(p)/\(a.hash)/\(a.fileIndex)/\(uriComponent(name))") else { return nil }
+        return Opened(url: url, fileName: name, size: a.size)
+    }
+
     func stats() -> Stats? {
         lock.lock(); let hash = current?.hash ?? pendingHash; let a = current; lock.unlock()
         guard let hash, let s = engine.status(forHash: hash) else { return nil }

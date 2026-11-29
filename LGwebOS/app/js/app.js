@@ -1,6 +1,6 @@
 /* Antenna IPTV for LG webOS.
  * Live TV from an Xtream Codes subscription or an M3U playlist, driven by the TV remote.
- * One file, no build step: the TV runs it as is. */
+ * Movies & Series live in vod.js. No build step: the TV runs these files as they are. */
 (function () {
   'use strict';
 
@@ -358,8 +358,11 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.style.display = 'none'; }, ms || 2600);
   }
-  function show(name) {
-    ['login', 'browse', 'player', 'settings'].forEach(function (n) { $(n).classList.toggle('on', n === name); });
+  var ALL_SCREENS = ['login', 'browse', 'player', 'settings', 'vod', 'vtitle', 'vplayer'];
+  // A movie a phone sent keeps the screen while the channel list loads behind it (`force` is the movie's own switch)
+  function show(name, force) {
+    if (!force && VOD && VOD.busy() && S.screen === 'vplayer' && name !== 'vplayer') { VOD.noteScreen(name); return; }
+    ALL_SCREENS.forEach(function (n) { $(n).classList.toggle('on', n === name); });
     if (name !== 'login') $('login').classList.remove('loading');
     S.screen = name;
   }
@@ -462,14 +465,15 @@
   function norm(s) { return String(s).toLowerCase().normalize ? String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '') : String(s).toLowerCase(); }
 
   function railList() {
-    var a = [
-      { k: 'search', name: 'Search' },
+    var a = [{ k: 'search', name: 'Search' }];
+    if (S.source && S.source.kind === 'xtream' && VOD) a.push({ k: 'movies', name: 'Movies' }, { k: 'series', name: 'Series' });
+    a = a.concat([
       { k: 'fav', name: 'Favorites', n: S.favs.length },
       { k: 'recent', name: 'Recently watched', n: S.recents.length },
       { k: 'all', name: 'All channels', n: S.chans.length },
       { k: 'settings', name: 'Settings' },
       { k: '_sep', name: 'CATEGORIES' }
-    ];
+    ]);
     S.cats.forEach(function (c) { a.push({ k: c.id, name: c.name, n: (S.byCat[c.id] || []).length }); });
     return a;
   }
@@ -606,6 +610,7 @@
     var it = B.railItems[B.railIdx];
     if (!it || it.k.charAt(0) === '_') return;
     if (it.k === 'settings') { openSettings(); return; }
+    if (it.k === 'movies' || it.k === 'series') { VOD.open(it.k === 'movies' ? 'movie' : 'series'); return; }
     if (it.k === 'search') {
       B.searching = true;
       var q = $('q');
@@ -627,7 +632,7 @@
     var it = B.railItems[i];
     // The channel list follows the cursor, like the sidebar of a TV app
     clearTimeout(B.catTimer);
-    if (it.k !== 'settings' && it.k !== 'search') B.catTimer = setTimeout(function () { openCat(it.k); }, 160);
+    if (it.k !== 'settings' && it.k !== 'search' && it.k !== 'movies' && it.k !== 'series') B.catTimer = setTimeout(function () { openCat(it.k); }, 160);
   }
   function playFromList(i) {
     var ch = B.items[i];
@@ -992,6 +997,7 @@
   // The phone asks the TV's own remote service to open this app with launch parameters:
   //   { play: { id: <stream id> } }                 a channel of the account this TV is signed in to
   //   { play: { url: <address>, name, logo } }       a channel from a playlist, played as it is
+  //   { vod: { url, title, sub, startAt, link, subs } }  a movie or episode (vod.js), with the phone's address to report to
   function launchParams() {
     try {
       var ps = window.PalmSystem || window.webOSSystem;
@@ -1000,7 +1006,22 @@
     return {};
   }
   function onLaunch(p) {
+    if (p && p.vod && VOD) {
+      dbg('movie from a phone:', String(p.vod.title || '').slice(0, 60));
+      if (S.booted) VOD.launch(p.vod); else S.pendingVod = p.vod;   // after boot has picked its first screen
+      return;
+    }
+    // Dev builds only (they have a log address): open Movies or Series by itself, for testing on a TV without pressing
+    // its buttons. {devOpen: 'movie'|'series', devTitle: <grid index>, devPlay: true}
+    if (p && p.devOpen && CFG.logUrl && VOD) {
+      var go = function () { if (S.source && S.source.kind === 'xtream') VOD.open(p.devOpen); else setTimeout(go, 1000); };
+      setTimeout(go, 1500);
+      if (p.devTitle != null) setTimeout(function () { VOD.openTitle(+p.devTitle); }, 9000);
+      if (p.devPlay) setTimeout(function () { VOD.pressFirst(); }, 13000);
+      return;
+    }
     if (!p || !p.play) return;
+    if (VOD && VOD.busy()) VOD.stop();
     dbg('opened by a phone:', JSON.stringify(p.play).slice(0, 140).replace(/(user|pass)[^,}]*/g, '$1…'));
     S.pendingPlay = p.play;
     runPending();
@@ -1031,6 +1052,7 @@
       case 428: case 34: return 'chdn';
       case 403: return 'red'; case 404: return 'green'; case 405: return 'yellow'; case 406: return 'blue';
       case 415: return 'play'; case 19: return 'pause'; case 413: return 'stop'; case 179: return 'playpause';
+      case 412: return 'rew'; case 417: return 'ff';
     }
     if (e.keyCode >= 48 && e.keyCode <= 57) return String(e.keyCode - 48);
     if (e.keyCode >= 96 && e.keyCode <= 105) return String(e.keyCode - 96);
@@ -1047,17 +1069,19 @@
     else if (S.screen === 'browse') browseKey(k);
     else if (S.screen === 'player') playerKey(k);
     else if (S.screen === 'settings') settingsKey(k);
+    else if (VOD && VOD.handles(S.screen)) VOD.key(k);
   }, true);
 
   document.addEventListener('webOSRelaunch', function (e) {
     try { if (window.PalmSystem && window.PalmSystem.activate) window.PalmSystem.activate(); } catch (x) {}
-    var p = (e && e.detail && e.detail.play) ? e.detail : launchParams();
+    var p = (e && e.detail && (e.detail.play || e.detail.vod)) ? e.detail : launchParams();
     onLaunch(p);
   });
 
   // Hands the provider its connection back when the app goes to the background
   var resumeCh = null;
   document.addEventListener('visibilitychange', function () {
+    if (document.hidden && VOD) VOD.onHidden();
     if (document.hidden) {
       if (S.screen === 'player' && P.active) { resumeCh = P.ch; stopMedia(); dbg('hidden: stream stopped'); }
     } else if (resumeCh && S.screen === 'player') {
@@ -1098,13 +1122,46 @@
     }, 3000);
   }
 
+  // ---------------------------------------------------------------- Movies & Series (vod.js)
+  var VOD = null;
+  function goLive() {
+    if (S.source && B.rail) { show('browse', true); B.railItems = railList(); B.rail.setItems(B.railItems, B.railIdx); B.rail.setSel(B.railIdx); setPane('rail'); }
+    else if (S.source) show('login', true);
+    else showLogin();
+  }
+  // Where a phone's movie hands the screen back to
+  function goBack(name) {
+    if (name === 'player' || name === 'browse' || name === 'settings' || !name) {
+      if (S.source && B.rail) { show('browse', true); B.list.setItems(B.items, B.list.sel); setPane('list'); }
+      else if (S.source) show('login', true);
+      else showLogin();
+    } else if (name === 'login') {
+      if (S.source && B.rail) goBack('browse'); else if (S.source) show('login', true); else showLogin();
+    } else show(name, true);
+  }
+  function makeVod() {
+    if (!window.AntennaVod) return null;
+    try {
+      return window.AntennaVod({ $: $, el: el, store: store, S: S, dbg: dbg, toast: toast, getJSON: getJSON, getText: getText, xt: xt,
+        friendly: friendly, isAdult: isAdult, norm: norm, ListView: ListView, show: show, goLive: goLive, goBack: goBack,
+        leaveLive: leavePlayer, toggleDebug: toggleDebug });
+    } catch (e) { dbg('Movies & Series failed to start:', String(e.message || e)); return null; }
+  }
+
   // ---------------------------------------------------------------- start
   function boot() {
     dbg('Antenna', VERSION, 'starting;', 'native HLS:', !!($('video').canPlayType && $('video').canPlayType('application/vnd.apple.mpegurl')),
       '| fetch:', typeof fetch, '|', navigator.userAgent.replace(/^Mozilla\/5.0 /, '').slice(0, 90));
     initLogin();
     initVideo();
+    VOD = makeVod();
+    if (CFG.logUrl) dbg('launch params:', JSON.stringify(launchParams()).slice(0, 200).replace(/(user|pass)[^,}]*/g, '$1…'), '| movies module:', !!VOD);
     onLaunch(launchParams());   // opened by a phone: remembered until the channel list is ready
+    bootScreens();
+    S.booted = true;
+    if (S.pendingVod) { var v = S.pendingVod; S.pendingVod = null; VOD.launch(v); }
+  }
+  function bootScreens() {
     var src = store.get('source', null);
     if (src && src.dev && !CFG.dev) { store.del('source'); src = null; }   // a test sign-in never outlives a dev build
     if (!src && CFG.dev && CFG.dev.xtream) {
@@ -1114,6 +1171,7 @@
       src.id = srcId(src);
       store.set('source', src);
     }
+    dbg('saved account:', src ? src.kind + (src.dev ? ' (test)' : '') : 'none');
     if (!src) { showLogin(); return; }
     var cached = readCached(src);
     if (cached && Date.now() - cached.t < CACHE_MINUTES * 60e3) {
