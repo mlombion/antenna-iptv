@@ -258,7 +258,9 @@ html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--
 .v-times { display: flex; justify-content: space-between; font-size: 30px; font-family: ui-monospace, Menlo, monospace; color: var(--fg); }
 #vState { color: var(--accent); font-family: inherit; font-weight: 700; }
 
-#vpanel { position: absolute; right: 0; top: 0; bottom: 0; width: 620px; padding: 60px 40px; background: rgba(11, 14, 19, 0.95); display: none; overflow: hidden; }
+#vpanel { position: absolute; right: 0; top: 0; bottom: 0; width: 620px; padding: 60px 40px; background: rgba(11, 14, 19, 0.95); display: none; overflow-y: auto; overscroll-behavior: contain; }
+#vpanel::-webkit-scrollbar { width: 10px; }
+#vpanel::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.25); border-radius: 5px; }
 #vpanel.on { display: block; }
 .pn-head { font-size: 24px; letter-spacing: 3px; color: var(--faint); text-transform: uppercase; margin: 26px 0 12px 12px; }
 .pn-row { height: 76px; padding: 0 24px 0 60px; display: flex; align-items: center; font-size: 30px; border-radius: 14px; border: 3px solid transparent; position: relative;

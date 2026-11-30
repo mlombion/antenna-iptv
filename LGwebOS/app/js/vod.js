@@ -1095,7 +1095,7 @@
       if (V.p) finish(false, true);
       if (wasLive) K.leaveLive();
       V.returnTo = p.sent ? here : null;
-      V.p = p; V.active = true; V.ended = false; V.error = ''; V.attempt = 0; V.lastPos = 0; V.focus = 'pp'; V.step = p.step || ''; V.subOn = ''; V.subs = []; V.audioKey = '';
+      V.p = p; V.active = true; V.ended = false; V.error = ''; V.attempt = 0; V.lastPos = 0; V.focus = 'pp'; V.step = p.step || ''; V.subOn = ''; V.subs = []; V.audioKey = ''; V.probe = null;
       V.state = 'loading'; V.lastSave = Date.now();
       clearNext();
       hideErr();
@@ -1123,6 +1123,7 @@
     function setSpin(on) { $('vspin').style.display = on ? 'block' : 'none'; }
     // HLS (some add-ons' sources) plays natively on the TV; hls.js steps in where it doesn't
     function setSource(url) {
+      probe(url);   // asked first: a video that's loading can hold every connection to the same server
       if (V.hls) { try { V.hls.destroy(); } catch (e) {} V.hls = null; }
       var hlsUrl = /\.m3u8(\?|$)/i.test(url);
       if (hlsUrl && !(vid.canPlayType && vid.canPlayType('application/vnd.apple.mpegurl')) && window.Hls && window.Hls.isSupported()) {
@@ -1131,6 +1132,33 @@
         V.hls.loadSource(url);
         V.hls.attachMedia(vid);
       } else vid.src = url;
+    }
+    // What's inside the file (audio tracks with language, codec and channels), asked of the NAS's server: the TV's
+    // own player doesn't always list a file's tracks
+    function probe(url) {
+      var base = nas(), my = V.p;
+      V.probe = null;
+      if (!base || /\.m3u8(\?|$)/i.test(url) || !/^https?:/i.test(url)) return;
+      var x = new XMLHttpRequest();
+      x.open('GET', base + '/hlsv2/probe?mediaURL=' + encodeURIComponent(url), true);
+      x.timeout = 25000;
+      x.onload = function () {
+        if (V.p !== my) return;
+        var j = null;
+        try { j = JSON.parse(x.responseText); } catch (e) {}
+        if (!j || !j.streams) return;
+        V.probe = { audio: j.streams.filter(function (t) { return t.track === 'audio'; }) };
+        dbg('probe: audio', V.probe.audio.length);
+        if (V.panel) openPanelKeep();
+      };
+      x.send();
+    }
+    function audioLabel(t, i) {
+      var ch = t.channels ? (t.channels >= 8 ? '7.1' : t.channels >= 6 ? '5.1' : t.channels === 2 ? 'Stereo' : t.channels === 1 ? 'Mono' : t.channels + 'ch') : '';
+      var codec = { eac3: 'Dolby Digital+', ac3: 'Dolby Digital', truehd: 'Dolby TrueHD', dts: 'DTS', aac: 'AAC', opus: 'Opus', flac: 'FLAC', mp3: 'MP3' }[t.codec] || (t.codec ? String(t.codec).toUpperCase() : '');
+      var name = langName(t.language) || ('Audio ' + (i + 1));
+      var seen = {};
+      return [name, t.title, ch, codec].filter(function (x) { var k = String(x || '').toLowerCase(); if (!k || seen[k]) return false; seen[k] = 1; return true; }).join(' · ');
     }
     function stopVideo() {
       if (V.hls) { try { V.hls.destroy(); } catch (e) {} V.hls = null; }
@@ -1382,10 +1410,20 @@
       V.subs.forEach(function (s) { out.push({ key: s.key, label: s.label }); });
       return out;
     }
+    // Every audio track, even when there's only one (so it's clear what's playing). Switching uses the TV's own track
+    // list (or hls.js's); the NAS's probe adds names, and lists the tracks when the TV doesn't.
     function audioChoices() {
-      var a = tracksOf(vid.audioTracks);
-      if (a.length < 2) return [];
-      return a.map(function (t, i) { return { key: 'a' + i, label: t.label || langName(t.language) || ('Audio ' + (i + 1)), on: !!t.enabled }; });
+      var a = tracksOf(vid.audioTracks), pr = (V.probe && V.probe.audio) || [];
+      if (V.hls && V.hls.audioTracks && V.hls.audioTracks.length) {
+        return V.hls.audioTracks.map(function (t, i) { return { key: 'h' + i, label: t.name || langName(t.lang) || ('Audio ' + (i + 1)), on: V.hls.audioTrack === i }; });
+      }
+      if (a.length) {
+        return a.map(function (t, i) {
+          var p = a.length === pr.length ? pr[i] : null;
+          return { key: 'a' + i, label: p ? audioLabel(p, i) : (t.label || langName(t.language) || ('Audio ' + (i + 1))), on: !!t.enabled };
+        });
+      }
+      return pr.map(function (t, i) { return { key: 'p' + i, label: audioLabel(t, i), on: i === 0 && pr.length === 1 }; });
     }
     function langName(code) {
       var c = String(code || '').toLowerCase(), names = { en: 'English', eng: 'English', fr: 'French', fre: 'French', fra: 'French', es: 'Spanish',
@@ -1419,18 +1457,19 @@
       }).catch(function (e) { toast("Couldn't load those subtitles", 2500); dbg('subtitles failed:', String(e.message || e)); });
     }
     function setAudio(key) {
-      var a = tracksOf(vid.audioTracks), n = +key.slice(1);
-      a.forEach(function (t, i) { t.enabled = i === n; });
+      var n = +key.slice(1);
+      if (key[0] === 'h' && V.hls) V.hls.audioTrack = n;
+      else if (key[0] === 'a') tracksOf(vid.audioTracks).forEach(function (t, i) { t.enabled = i === n; });
+      else if (key[0] === 'p' && V.probe && V.probe.audio.length > 1) toast("The TV's player doesn't let this file switch audio tracks", 3500);
       report();
     }
     function openPanel() {
       var rows = [], subs = subtitleChoices(), aud = audioChoices();
       rows.push({ head: 'Subtitles' });
       subs.forEach(function (s) { rows.push({ label: s.label, on: (V.subOn || 'off') === s.key, act: function () { setSubtitle(s.key); } }); });
-      if (aud.length) {
-        rows.push({ head: 'Audio' });
-        aud.forEach(function (a) { rows.push({ label: a.label, on: a.on, act: function () { setAudio(a.key); } }); });
-      }
+      rows.push({ head: 'Audio' });
+      if (aud.length) aud.forEach(function (a) { rows.push({ label: a.label, on: a.on, act: function () { setAudio(a.key); } }); });
+      else rows.push({ label: V.probe ? 'Built into the video' : 'Checking the audio tracks…', on: !!V.probe, act: function () {} });
       V.panel = true; V.panelRows = rows;
       V.panelIdx = 1;
       for (var i = 0; i < rows.length; i++) if (rows[i].on) { V.panelIdx = i; break; }
@@ -1445,8 +1484,23 @@
         if (r.head) { box.appendChild(el('div', 'pn-head', r.head)); return; }
         var e = el('div', 'pn-row' + (i === V.panelIdx ? ' focus' : '') + (r.on ? ' on' : ''), r.label);
         e.addEventListener('click', function () { V.panelIdx = i; r.act(); setTimeout(openPanelKeep, 300); });
+        e.addEventListener('mouseenter', function () { if (V.panelIdx !== i) { V.panelIdx = i; markPanelFocus(); } });
         box.appendChild(e);
       });
+      markPanelFocus(true);
+    }
+    // Keeps the focused row in view as the arrows move through a long list (the Magic Remote's wheel scrolls it too)
+    function markPanelFocus(scroll) {
+      var rows = $('vpanelList').children, n = 0, focused = null;
+      for (var j = 0; j < V.panelRows.length; j++) {
+        var e = rows[j]; if (!e) break;
+        if (e.classList.contains('pn-row')) { var f = j === V.panelIdx; e.classList.toggle('focus', f); if (f) focused = e; }
+        n++;
+      }
+      if (!focused || !scroll) return;
+      var box = $('vpanel'), top = focused.offsetTop, bot = top + focused.offsetHeight;
+      if (top - 80 < box.scrollTop) box.scrollTop = Math.max(0, top - 80);
+      else if (bot + 80 > box.scrollTop + box.clientHeight) box.scrollTop = bot + 80 - box.clientHeight;
     }
     function openPanelKeep() { if (!V.panel) return; var i = V.panelIdx; openPanel(); V.panelIdx = i; paintPanel(); }
     function closePanel() { V.panel = false; $('vpanel').classList.remove('on'); }
