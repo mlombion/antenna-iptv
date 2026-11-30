@@ -27,6 +27,8 @@ final class PointerClient {
     @ObservationIgnored private var retries = 0
     /// Whether this TV's line worked at some point, so a failure means it dropped (not that the remote is off).
     @ObservationIgnored private var wasConnected = false
+    /// An LG TV has no Antenna pointer service: its own remote input (LGLink.Remote) does the same job.
+    @ObservationIgnored private var lg: LGLink.Remote?
 
     func connect(to device: CastManager.Device, using cast: CastManager) {
         if self.device == device, state == .connected || state == .connecting { return }
@@ -44,6 +46,7 @@ final class PointerClient {
             do {
                 let host = try await cast.host(of: device)
                 guard self.device == device else { return }
+                if device.isLG { try await openLG(host: host, tv: device.name); return }
                 open(host: host)
             } catch {
                 guard self.device == device else { return }
@@ -83,6 +86,27 @@ final class PointerClient {
         flushTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(8))
+                self?.flush()
+            }
+        }
+    }
+
+    private func openLG(host: String, tv: String) async throws {
+        let r = LGLink.Remote()
+        do {
+            try await r.open(host: host, tv: tv)
+        } catch let e as LGLink.Failure {
+            state = .failed(e.message)
+            return
+        }
+        guard device?.name == tv else { r.close(); return }
+        lg = r
+        state = .connected
+        retries = 4
+        wasConnected = true
+        flushTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(16))
                 self?.flush()
             }
         }
@@ -132,6 +156,7 @@ final class PointerClient {
         flushTask?.cancel()
         connection?.cancel()
         connection = nil
+        lg?.close(); lg = nil
         retries = 4
         open(device, using: cast)
     }
@@ -140,6 +165,7 @@ final class PointerClient {
         flushTask?.cancel()
         connection?.cancel()
         connection = nil
+        lg?.close(); lg = nil
         device = nil
         arrowMode = false
         state = .idle
@@ -151,17 +177,32 @@ final class PointerClient {
     func move(dx: CGFloat, dy: CGFloat) { pendingMove.x += dx; pendingMove.y += dy }
     /// A two-finger drag; the TV swipes the same way, so content follows the fingers.
     func scroll(dx: CGFloat, dy: CGFloat) { pendingScroll.x += dx; pendingScroll.y += dy }
-    func click() { flush(); send("c") }
-    func longPress() { flush(); send("lc") }
-    func center() { pendingMove = .zero; send("center") }
-    /// back, home, up, down, left, right, ok, recents, notifications
-    func key(_ name: String) { send("k \(name)") }
+    func click() { flush(); if let lg { lg.click() } else { send("c") } }
+    func longPress() { flush(); if let lg { lg.button("ENTER") } else { send("lc") } }
+    func center() { pendingMove = .zero; if lg == nil { send("center") } }
+    /// back, home, up, down, left, right, ok, recents, notifications (and on an LG: chup, chdn, play, pause, playpause)
+    func key(_ name: String) {
+        guard let lg else { send("k \(name)"); return }
+        let map = ["back": "BACK", "home": "HOME", "up": "UP", "down": "DOWN", "left": "LEFT", "right": "RIGHT", "ok": "ENTER",
+                   "recents": "MENU", "notifications": "INFO", "chup": "CHANNELUP", "chdn": "CHANNELDOWN",
+                   "play": "PLAY", "pause": "PAUSE", "playpause": "PAUSE", "exit": "EXIT"]
+        if let n = map[name] { lg.button(n) }
+    }
     /// up, down, mute
-    func volume(_ dir: String) { send("v \(dir)") }
-    func type(_ text: String) { send("t " + Data(text.utf8).base64EncodedString()) }
-    func enter() { send("enter") }
+    func volume(_ dir: String) {
+        guard let lg else { send("v \(dir)"); return }
+        lg.button(dir == "up" ? "VOLUMEUP" : dir == "down" ? "VOLUMEDOWN" : "MUTE")
+    }
+    func type(_ text: String) { if let lg { lg.type(text) } else { send("t " + Data(text.utf8).base64EncodedString()) } }
+    func enter() { if let lg { lg.enter() } else { send("enter") } }
 
     private func flush() {
+        if let lg {
+            // LG's pointer moves in screen pixels; a phone point is about two of them
+            if pendingMove != .zero { lg.move(dx: pendingMove.x * 2, dy: pendingMove.y * 2); pendingMove = .zero }
+            if pendingScroll != .zero { lg.scroll(dx: -pendingScroll.x / 8, dy: -pendingScroll.y / 8); pendingScroll = .zero }
+            return
+        }
         if pendingMove != .zero {
             send(String(format: "m %.1f %.1f", pendingMove.x, pendingMove.y))
             pendingMove = .zero

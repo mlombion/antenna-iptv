@@ -23,6 +23,11 @@ final class PhoneLink: @unchecked Sendable {
     private var reportHandler: (@Sendable ([String: Any]) -> Void)?
     /// A torrent picked on the TV: answers `["ok": true]` or `["ok": false, "error": …]`. Runs off the main thread.
     var torrentRequestHandler: (@Sendable ([String: Any]) -> [String: Any])?
+    /// What an LG TV is playing (every few seconds while it plays anything): answers with the remote's presses for it.
+    var stateHandler: (@Sendable ([String: Any]) -> [[String: Any]])?
+
+    /// Listens from launch on, so a TV that is already playing finds this device as soon as Antenna opens.
+    func startListening() { try? listen() }
     private let pairKey: String = {
         if let k = UserDefaults.standard.string(forKey: "phoneLinkPairKey"), k.count >= 32 { return k }
         var bytes = [UInt8](repeating: 0, count: 16)
@@ -135,6 +140,16 @@ final class PhoneLink: @unchecked Sendable {
         guard parts.count >= 2, let url = URLComponents(string: String(parts[1])) else { return }
         let method = String(parts[0])
         let segments = url.path.split(separator: "/").map(String.init)
+        if segments.count == 3, segments[0] == "p", segments[1] == pairKey, segments[2] == "state" {
+            let s = url.queryItems?.first { $0.name == "s" }?.value ?? "{}"
+            let body = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] ?? [:]
+            let cmds = stateHandler?(body) ?? []
+            let reply = (try? JSONSerialization.data(withJSONObject: ["cmds": cmds])) ?? Data("{\"cmds\":[]}".utf8)
+            write(fd, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n"
+                + "Content-Length: \(reply.count)\r\nConnection: close\r\n\r\n")
+            _ = Self.writeAll(fd, reply)
+            return
+        }
         if segments.count == 3, segments[0] == "p", segments[1] == pairKey, segments[2] == "torrent" {
             let d = url.queryItems?.first { $0.name == "d" }?.value ?? "{}"
             let body = (try? JSONSerialization.jsonObject(with: Data(d.utf8))) as? [String: Any] ?? [:]

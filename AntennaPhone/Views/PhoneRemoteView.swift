@@ -32,7 +32,7 @@ struct PhoneRemoteView: View {
         .devDuoFrame()
         .preferredColorScheme(.dark)
         .onAppear { model.cast.startBrowsing(); reconnect() }
-        .onChange(of: model.cast.antennaTVs) { _, _ in if pointer.device == nil { reconnect() } }
+        .onChange(of: model.cast.devices) { _, _ in if pointer.device == nil { reconnect() } }
         // Once the remote reaches a TV, show what it's playing in the casting bar too.
         .onChange(of: pointer.state) { _, state in
             if state == .connected, let tv = pointer.device { Task { await model.cast.rejoin(tv) } }
@@ -93,7 +93,7 @@ struct PhoneRemoteView: View {
     }
 
     private func reconnect() {
-        let devices = model.cast.antennaTVs
+        let devices = model.cast.devices
         guard let tv = pointer.device.flatMap({ d in devices.first { $0 == d } }) ?? model.cast.active
                 ?? devices.first(where: { $0.name == model.cast.lastTV }) ?? devices.first else { return }
         pointer.disconnect()
@@ -102,7 +102,7 @@ struct PhoneRemoteView: View {
 
     private var tvPicker: some View {
         Menu {
-            ForEach(model.cast.antennaTVs) { tv in
+            ForEach(model.cast.devices) { tv in
                 Button { pointer.connect(to: tv, using: model.cast) } label: {
                     if tv == pointer.device { Label(tv.displayName, systemImage: "checkmark") } else { Text(tv.displayName) }
                 }

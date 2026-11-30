@@ -161,10 +161,10 @@ final class CastManager {
         }
     }
 
-    /// Asks an Antenna TV once for the torrent server it uses, when this device has none yet.
+    /// Asks each Antenna TV once (per launch or return to the app) what it's doing: one that is playing gets this
+    /// device as its remote straight away, and the torrent server it uses is learned when this device has none.
     @ObservationIgnored private var askedForServer = Set<String>()
     private func learnTorrentServer(from found: [Device]) {
-        guard TorrentServer.shared.address.isEmpty else { return }
         for tv in found where !tv.isLG && !askedForServer.contains(tv.name) {
             askedForServer.insert(tv.name)
             Task {
@@ -172,6 +172,8 @@ final class CastManager {
                       let (data, _) = try? await session.data(from: base.appending(path: "status")),
                       let s = try? JSONDecoder().decode(Status.self, from: data) else { return }
                 TorrentServer.shared.learn(s.torrentServer)
+                let busy = s.vod != nil || s.playing != nil || s.state == "playing" || s.state == "paused"
+                if busy && active == nil { _ = await rejoin(tv) }
             }
         }
     }
@@ -250,6 +252,7 @@ final class CastManager {
     /// For when the app comes back (or starts again): looks for the TVs afresh, and picks up the TV it was
     /// controlling, or the last one, if that one is playing something. Nothing is sent to the TV.
     func resume() {
+        askedForServer = []   // ask the TVs again what they're playing
         // A browser left over from before the app was suspended may have stopped seeing anything.
         stopBrowsing()
         startBrowsing()
@@ -369,8 +372,83 @@ final class CastManager {
 
     var isLGMovie: Bool { lgMovie != nil && active?.isLG == true }
 
+    // MARK: An LG TV that is already playing (it reports to this device by itself)
+
+    @ObservationIgnored private var lgPresenceAt = Date.distantPast
+    @ObservationIgnored private var lgPending: [[String: Any]] = []
+    @ObservationIgnored private var lgPresenceWatch: Task<Void, Never>?
+    /// The LG TV reports what it plays (a channel or a movie) while it plays; this device then becomes its remote,
+    /// without having sent anything. Returns the remote's presses waiting for the TV.
+    func lgPresence(_ body: [String: Any]) -> [[String: Any]] {
+        guard let tv = devices.first(where: \.isLG) ?? active.flatMap({ $0.isLG ? $0 : nil }) else { return [] }
+        let state = (body["state"] as? String) ?? "idle"
+        let cmds = lgPending
+        lgPending = []
+        // A movie this device sent has its own report line: that one wins
+        if lgMovie != nil { return cmds }
+        if state == "idle" {
+            if active == tv { active = nil; status = nil }
+            return cmds
+        }
+        // Another TV being controlled from here keeps the remote
+        if let a = active, a != tv { return cmds }
+        lgPresenceAt = Date()
+        if active != tv {
+            active = tv
+            lastTV = tv.name
+            pollTask?.cancel()
+            watchLGPresence()
+        }
+        var json: [String: Any] = ["name": tv.displayName, "signedIn": true]
+        if state == "vod", let v = body["vod"] as? [String: Any] {
+            func tracks(_ any: Any?) -> [[String: Any]] {
+                ((any as? [[String: Any]]) ?? []).map { ["key": "\($0["key"] ?? "")", "label": "\($0["label"] ?? "")", "on": ($0["on"] as? Bool) ?? false] }
+            }
+            var vod: [String: Any] = ["id": v["id"] ?? "", "type": v["type"] ?? "movie", "title": v["title"] ?? "Movie",
+                                      "state": v["state"] ?? "playing", "positionMs": (v["pos"] as? NSNumber)?.doubleValue ?? 0,
+                                      "durationMs": (v["dur"] as? NSNumber)?.doubleValue ?? 0, "hasNext": (v["hasNext"] as? Bool) ?? false,
+                                      "subtitles": tracks(v["subs"]), "audio": tracks(v["audio"])]
+            for k in ["subtitle", "poster", "step", "error"] { if let x = v[k] as? String, !x.isEmpty { vod[k] = x } }
+            json["state"] = "vod"
+            json["vod"] = vod
+        } else if state == "live", let p = body["playing"] as? [String: Any] {
+            json["state"] = (body["paused"] as? Bool) == true ? "paused" : "playing"
+            json["playing"] = ["streamId": (p["streamId"] as? NSNumber)?.intValue ?? 0, "num": (p["num"] as? NSNumber)?.intValue ?? 0,
+                               "name": p["name"] as? String ?? "", "title": p["title"] as Any]
+        } else {
+            json["state"] = "idle"
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: json), let s = try? JSONDecoder().decode(Status.self, from: data), s != status {
+            status = s
+        }
+        return cmds
+    }
+
+    /// The reports stop (the TV went off or left Antenna without saying): let the TV go after 12 seconds.
+    private func watchLGPresence() {
+        lgPresenceWatch?.cancel()
+        lgPresenceWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard let self else { return }
+                guard let tv = self.active, tv.isLG, self.lgMovie == nil else { return }
+                if Date().timeIntervalSince(self.lgPresenceAt) > 12 { self.active = nil; self.status = nil; return }
+            }
+        }
+    }
+
+    /// Whether the LG in front is one this device follows through its own reports (not a movie sent from here).
+    private var followsLG: Bool { active?.isLG == true && lgMovie == nil && Date().timeIntervalSince(lgPresenceAt) < 15 }
+
     /// Stop and volume for an LG TV; movie buttons go to the TV with its next report.
     private func lgCommand(_ action: String, _ extra: [String: Any], on device: Device) {
+        // Something the TV started itself: the press goes to the TV with its next report
+        if followsLG, ["pause", "back10", "back30", "fwd10", "fwd30", "seekTo", "subtitle", "audio", "mute", "stop", "next", "live"].contains(action) {
+            var c = extra
+            c["action"] = action
+            lgPending.append(c)
+            return
+        }
         if lgMovie != nil {
             switch action {
             case "next", "stop":

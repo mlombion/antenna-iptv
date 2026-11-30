@@ -1183,6 +1183,60 @@
     } catch (e) { dbg('Movies & Series failed to start:', String(e.message || e)); return null; }
   }
 
+  // ---------------------------------------------------------------- the phones that know this TV
+  // While something plays, the TV tells the phones it knows what it is (every 2.5 s), so opening Antenna on a phone
+  // makes it the remote straight away; the answers carry that phone's presses. A movie a phone sent reports on its own line.
+  var presence = { busy: false };
+  function presenceState() {
+    if (VOD && VOD.busy()) {
+      if (VOD.hasLink()) return null;
+      var v = VOD.phoneState();
+      return v ? { state: 'vod', vod: v } : null;
+    }
+    if (S.screen === 'player' && P.ch && !P.ch.sent) {
+      var e = epg[P.ch.id];
+      return { state: 'live', paused: $('video').paused, playing: { streamId: +P.ch.id || 0, num: P.ch.num || 0, name: P.ch.name, title: e && e.now ? e.now.title : null } };
+    }
+    return null;
+  }
+  function phoneCommand(c) {
+    var a = c && c.action;
+    if (!a) return;
+    dbg('phone (remote):', a);
+    if (VOD && VOD.busy()) { VOD.phoneCommand(c); return; }
+    if (S.screen !== 'player') return;
+    var v = $('video');
+    if (a === 'stop') leavePlayer();
+    else if (a === 'pause') { if (v.paused) { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } else v.pause(); }
+    else if (a === 'next') zap(1);
+    else if (a === 'previous') zap(-1);
+  }
+  setInterval(function () {
+    var phones = store.get('phones', []);
+    if (!phones.length || presence.inflight) return;
+    var st = presenceState();
+    if (!st) {
+      if (!presence.busy) return;
+      st = { state: 'idle' };   // say once that it stopped
+    }
+    presence.busy = st.state !== 'idle';
+    var q = encodeURIComponent(JSON.stringify(st));
+    presence.inflight = phones.length > 2 ? 2 : phones.length;
+    phones.slice(0, 2).forEach(function (ph) {
+      var x = new XMLHttpRequest();
+      x.open('GET', ph.url + '/state?s=' + q, true);
+      x.timeout = 2000;
+      x.onload = function () {
+        presence.inflight--;
+        var j = null;
+        try { j = JSON.parse(x.responseText); } catch (e) {}
+        if (j && j.cmds) j.cmds.forEach(phoneCommand);
+      };
+      x.onerror = x.ontimeout = function () { presence.inflight--; };
+      x.send();
+    });
+  }, 2500);
+
   // ---------------------------------------------------------------- start
   function boot() {
     dbg('Antenna', VERSION, 'starting;', 'native HLS:', !!($('video').canPlayType && $('video').canPlayType('application/vnd.apple.mpegurl')),

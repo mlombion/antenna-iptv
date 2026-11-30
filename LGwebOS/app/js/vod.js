@@ -1502,13 +1502,16 @@
 
     // ---------------------------------------------------------------- the phone that sent the movie
     // GET <link>/report?s=<what the TV is doing>; the answer is {"cmds":[{"action":"pause"}, …]}
-    function report() {
-      if (!V.link) return;
+    function stateBody() {
       var st = V.state, d = vid && isFinite(vid.duration) ? vid.duration : 0;
-      var body = { state: st, pos: Math.floor((vid.currentTime || 0) * 1000), dur: Math.floor(d * 1000), step: st === 'loading' ? (V.step || 'Starting') : '',
+      return { state: st, pos: Math.floor((vid.currentTime || 0) * 1000), dur: Math.floor(d * 1000), step: st === 'loading' ? (V.step || 'Starting') : '',
         error: V.error || '', muted: !!vid.muted,
         subs: subtitleChoices().map(function (s) { return { key: s.key, label: s.label, on: (V.subOn || 'off') === s.key }; }),
         audio: audioChoices() };
+    }
+    function report() {
+      if (!V.link) return;
+      var body = stateBody();
       var link = V.link, x = new XMLHttpRequest();
       x.open('GET', link + '/report?s=' + encodeURIComponent(JSON.stringify(body)), true);
       x.timeout = 4000;
@@ -1538,6 +1541,7 @@
       else if (a === 'mute') { vid.muted = !vid.muted; report(); }
       else if (a === 'stop') { V.returnTo = V.returnTo || 'browse'; finish(true); }
       else if (a === 'step' && V.state === 'loading') { V.step = String(c.text || ''); paintOSD(); }
+      else if (a === 'next') { var nx = nextEpisodeOf(V.p); if (nx) { clearNext(); playNext(nx); } }
     }
 
     function initVideo() {
@@ -1620,6 +1624,20 @@
         if (vid.currentTime > 5) savePos(V.p, vid.currentTime, vid.duration || 0);
       },
       stremio: ST,
+      // For a phone that didn't start this movie: what's playing, and its remote's presses
+      hasLink: function () { return !!V.link; },
+      phoneState: function () {
+        if (!V.active || !V.p) return null;
+        var b = stateBody(), p = V.p;
+        b.id = (p.st && p.st.videoId) || String(p.epId || p.id || '');
+        b.type = p.kind === 'series' || (p.st && p.st.meta && p.st.meta.type === 'series') ? 'series' : 'movie';
+        b.title = p.title || '';
+        b.subtitle = p.sub || '';
+        b.poster = p.icon || '';
+        b.hasNext = !!nextEpisodeOf(p);
+        return b;
+      },
+      phoneCommand: function (c) { command(c); },
       reset: function () { D = { cats: {}, items: {}, all: {}, allLoading: {} }; B.key = ''; T.item = null; }
     };
   };

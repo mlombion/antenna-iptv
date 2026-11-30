@@ -56,6 +56,12 @@ extension AppModel {
             if let key = self?.stremio.authKey { extra["stremioKey"] = key; extra["stremioEmail"] = self?.stremio.email ?? "" }
             return extra
         }
+        PhoneLink.shared.stateHandler = { [weak self] body in
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated { self?.cast.lgPresence(body) ?? [] }
+            }
+        }
+        PhoneLink.shared.startListening()
         PhoneLink.shared.torrentRequestHandler = { [weak self] body in
             // The server's worker thread waits for the answer while the main actor starts the session
             DispatchQueue.main.sync {
