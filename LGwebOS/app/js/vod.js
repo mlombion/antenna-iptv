@@ -1044,7 +1044,7 @@
       if (V.p) finish(false, true);
       if (wasLive) K.leaveLive();
       V.returnTo = p.sent ? here : null;
-      V.p = p; V.active = true; V.ended = false; V.error = ''; V.attempt = 0; V.lastPos = 0; V.step = p.step || ''; V.subOn = ''; V.subs = []; V.audioKey = '';
+      V.p = p; V.active = true; V.ended = false; V.error = ''; V.attempt = 0; V.lastPos = 0; V.focus = 'pp'; V.step = p.step || ''; V.subOn = ''; V.subs = []; V.audioKey = '';
       V.state = 'loading'; V.lastSave = Date.now();
       clearNext();
       hideErr();
@@ -1156,23 +1156,132 @@
     }
     function hideErr() { $('vErr').style.display = 'none'; }
 
+    // ---- the controls: a timeline to point at and click, and a row of buttons (also reachable with the arrows)
+    var ICON = {
+      play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>',
+      pause: '<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>',
+      back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 3v4h4"/></svg>',
+      fwd: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 3v4h-4"/></svg>',
+      subs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 12h4M13 12h4M7 15.5h7"/></svg>',
+      next: '<svg viewBox="0 0 24 24"><path d="M5 5v14l10-7zM16 5h3v14h-3z" fill="currentColor"/></svg>',
+      stop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg>'
+    };
+    var BTNS = [
+      { id: 'stop', icon: 'stop', label: 'Back', wide: true },
+      { sp: true },
+      { id: 'back30', icon: 'back', n: '30', label: '30 s' },
+      { id: 'back10', icon: 'back', n: '10', label: '10 s' },
+      { id: 'pp', big: true },
+      { id: 'fwd10', icon: 'fwd', n: '10', label: '10 s' },
+      { id: 'fwd30', icon: 'fwd', n: '30', label: '30 s' },
+      { sp: true },
+      { id: 'subs', icon: 'subs', label: 'Subtitles · Audio', wide: true },
+      { id: 'next', icon: 'next', label: 'Next episode', wide: true }
+    ];
+    function buildControls() {
+      var box = $('vCtl');
+      box.innerHTML = '';
+      BTNS.forEach(function (b) {
+        if (b.sp) { box.appendChild(el('div', 'sp')); return; }
+        var e = el('div', 'vbtn' + (b.big ? ' big' : '') + (b.wide ? ' wide' : ''));
+        e.id = 'vb-' + b.id;
+        e.innerHTML = b.big ? ICON.play : ICON[b.icon] + (b.n ? '<span class="n">' + b.n + '</span>' : '');
+        if (b.label && !b.n) e.appendChild(el('span', 'lb', b.label));
+        e.addEventListener('mouseenter', function () { V.focus = b.id; paintFocus(); showOSD(); });
+        e.addEventListener('click', function (ev) { ev.stopPropagation(); V.focus = b.id; ctl(b.id); });
+        box.appendChild(e);
+      });
+    }
+    function btnIds() {
+      return BTNS.filter(function (b) { return b.id && !$('vb-' + b.id).classList.contains('off'); }).map(function (b) { return b.id; });
+    }
+    function paintFocus() {
+      $('vBarWrap').classList.toggle('focus', V.focus === 'bar');
+      BTNS.forEach(function (b) { if (b.id) $('vb-' + b.id).classList.toggle('focus', V.focus === b.id); });
+    }
+    function ctl(id) {
+      if (!V.active) return;
+      var t = vid.currentTime || 0;
+      if (id === 'pp') togglePause();
+      else if (id === 'back10') seekTo(t - 10);
+      else if (id === 'back30') seekTo(t - 30);
+      else if (id === 'fwd10') seekTo(t + 10);
+      else if (id === 'fwd30') seekTo(t + 30);
+      else if (id === 'subs') openPanel();
+      else if (id === 'next') { var nx = nextEpisodeOf(V.p); if (nx) { clearNext(); playNext(nx); } return; }
+      else if (id === 'stop') { finish(true); return; }
+      showOSD(vid.paused);
+    }
+    function barFraction(ev) {
+      var r = $('vBarWrap').getBoundingClientRect();
+      return Math.max(0, Math.min(1, (ev.clientX - r.left) / Math.max(1, r.width)));
+    }
+    function initControls() {
+      buildControls();
+      var wrap = $('vBarWrap'), tip = $('vTip'), drag = false;
+      function preview(ev) {
+        var d = vid.duration;
+        if (!isFinite(d) || !d) return;
+        var f = barFraction(ev);
+        tip.style.display = 'block';
+        tip.style.left = (f * 100) + '%';
+        tip.textContent = hms(f * d);
+        if (drag) { V.seekTo = f * d; paintOSD(); }
+      }
+      wrap.addEventListener('mouseenter', function () { V.focus = 'bar'; paintFocus(); });
+      wrap.addEventListener('mousemove', function (ev) { preview(ev); showOSD(true); });
+      wrap.addEventListener('mouseleave', function () { if (!drag) tip.style.display = 'none'; showOSD(); });
+      wrap.addEventListener('mousedown', function (ev) {
+        var d = vid.duration;
+        if (!isFinite(d) || !d) return;
+        ev.preventDefault();
+        drag = true;
+        wrap.classList.add('drag');
+        clearTimeout(V.seekTimer);
+        V.seekTo = barFraction(ev) * d;
+        preview(ev);
+      });
+      document.addEventListener('mouseup', function () {
+        if (!drag) return;
+        drag = false;
+        wrap.classList.remove('drag');
+        $('vTip').style.display = 'none';
+        commitSeek();
+      });
+      wrap.addEventListener('click', function (ev) { ev.stopPropagation(); });
+      // Moving the pointer brings the controls back; clicking the picture itself pauses or plays
+      $('vplayer').addEventListener('mousemove', function () { if (V.active && !V.panel) showOSD(); });
+      vid.addEventListener('click', function () { if (V.active && !V.panel) togglePause(); });
+    }
+
     function paintOSD() {
-      var d = V.seekTo != null ? (vid.duration || 0) : (vid.duration || 0), t = V.seekTo != null ? V.seekTo : vid.currentTime || 0;
+      var d = vid.duration || 0, t = V.seekTo != null ? V.seekTo : vid.currentTime || 0;
       var ok = isFinite(d) && d > 0;
       $('vNow').textContent = hms(t);
       $('vDur').textContent = ok ? hms(d) : '';
       $('vFill').style.width = ok ? Math.min(100, t / d * 100) + '%' : '0';
+      $('vKnob').style.left = ok ? Math.min(100, t / d * 100) + '%' : '0';
+      var pp = $('vb-pp');
+      if (pp) {
+        var showPause = !vid.paused && V.state !== 'ended' && V.state !== 'error';
+        if (pp._st !== showPause) { pp._st = showPause; pp.innerHTML = showPause ? ICON.pause : ICON.play; }
+        $('vb-next').classList.toggle('off', !(V.p && nextEpisodeOf(V.p)));
+        paintFocus();
+      }
       var buf = 0;
       try { if (vid.buffered && vid.buffered.length) buf = vid.buffered.end(vid.buffered.length - 1); } catch (e) {}
       $('vBuf').style.width = ok ? Math.min(100, buf / d * 100) + '%' : '0';
       $('vState').textContent = V.seekTo != null ? (V.seekTo > (vid.currentTime || 0) ? '▶▶ ' : '◀◀ ') + hms(V.seekTo)
         : V.state === 'paused' ? 'Paused' : V.state === 'loading' ? (V.step || 'Loading…') : V.state === 'ended' ? 'Finished' : '';
     }
+    function osdOn() { return $('vosd').classList.contains('on'); }
     function showOSD(sticky) {
       paintOSD();
       $('vosd').classList.add('on');
       clearTimeout(V.osdTimer);
-      if (!sticky && V.state === 'playing') V.osdTimer = setTimeout(function () { $('vosd').classList.remove('on'); }, 4000);
+      if (!sticky && V.state === 'playing') V.osdTimer = setTimeout(function () {
+        if (V.state === 'playing' && !$('vBarWrap').classList.contains('drag')) { $('vosd').classList.remove('on'); V.focus = 'pp'; }
+      }, 5000);
     }
     function togglePause() {
       if (V.state === 'error' || !V.active) return;
@@ -1358,19 +1467,37 @@
         else if (k === 'back' || k === 'stop' || k === 'ok') finish(true);
         return;
       }
-      switch (k) {
-        case 'ok': case 'playpause': togglePause(); break;
-        case 'play': if (vid.paused) togglePause(); break;
-        case 'pause': if (!vid.paused) togglePause(); break;
-        case 'left': nudge(-1); break;
-        case 'right': nudge(1); break;
-        case 'rew': nudge(-1, true); break;
-        case 'ff': nudge(1, true); break;
-        case 'up': showOSD(); break;
-        case 'down': case 'yellow': openPanel(); break;
-        case 'back': case 'stop': finish(true); break;
-        case 'blue': K.toggleDebug(); break;
+      // Media keys work the same whatever is on screen
+      if (k === 'playpause') { togglePause(); return; }
+      if (k === 'play') { if (vid.paused) togglePause(); return; }
+      if (k === 'pause') { if (!vid.paused) togglePause(); return; }
+      if (k === 'rew') { V.focus = 'bar'; nudge(-1, true); return; }
+      if (k === 'ff') { V.focus = 'bar'; nudge(1, true); return; }
+      if (k === 'back' || k === 'stop') { if (osdOn() && V.state === 'playing') { $('vosd').classList.remove('on'); return; } finish(true); return; }
+      if (k === 'yellow') { openPanel(); return; }
+      if (k === 'blue') { K.toggleDebug(); return; }
+      // Controls hidden: ◀ ▶ jump right away, OK pauses, ▲ ▼ show the buttons
+      if (!osdOn()) {
+        if (k === 'left' || k === 'right') { V.focus = 'bar'; nudge(k === 'left' ? -1 : 1); }
+        else if (k === 'ok') { V.focus = 'pp'; togglePause(); }
+        else if (k === 'up' || k === 'down') { V.focus = 'pp'; showOSD(); }
+        return;
       }
+      // Controls showing: ▲ ▼ move between the timeline and the buttons, ◀ ▶ seek or move, OK presses
+      if (V.focus === 'bar') {
+        if (k === 'left' || k === 'right') nudge(k === 'left' ? -1 : 1);
+        else if (k === 'down') { V.focus = 'pp'; showOSD(); }
+        else if (k === 'ok') { if (V.seekTo != null) { clearTimeout(V.seekTimer); commitSeek(); } else togglePause(); }
+        else showOSD();
+        return;
+      }
+      var ids = btnIds(), i = ids.indexOf(V.focus);
+      if (i < 0) { V.focus = 'pp'; i = ids.indexOf('pp'); }
+      if (k === 'left') { V.focus = ids[Math.max(0, i - 1)]; showOSD(); }
+      else if (k === 'right') { V.focus = ids[Math.min(ids.length - 1, i + 1)]; showOSD(); }
+      else if (k === 'up') { V.focus = 'bar'; showOSD(); }
+      else if (k === 'ok') ctl(V.focus);
+      else showOSD();
     }
 
     // ---------------------------------------------------------------- the phone that sent the movie
@@ -1454,7 +1581,7 @@
       });
       vid.addEventListener('ended', function () { if (V.active) onEnded(); });
       vid.addEventListener('error', function () { if (V.active && (vid.getAttribute('src') || V.hls)) fail('media error ' + (vid.error ? vid.error.code + ' ' + (vid.error.message || '') : '')); });
-      $('vosd').addEventListener('click', function () { togglePause(); });
+      initControls();
       // Stall watchdog: playing, not paused, and the picture hasn't moved for 15 s
       var lastT = -1, still = 0;
       setInterval(function () {
