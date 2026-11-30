@@ -68,6 +68,8 @@ final class CastManager {
         let vod: Vod?
         /// Whether the TV is signed in to Stremio (older TV apps don't say).
         let stremio: Bool?
+        /// The home torrent server the TV uses (Android TV 0.12 and later).
+        let torrentServer: String?
     }
 
     struct CastError: LocalizedError {
@@ -152,9 +154,25 @@ final class CastManager {
         if let only = UserDefaults.standard.string(forKey: "AntennaDevTVFilter") { found = found.filter { $0.name.contains(only) } }
         #endif
         devices = found
+        learnTorrentServer(from: found)
         if wantsRejoin, let tv = found.first(where: { $0.name == lastTV }) {
             wantsRejoin = false
             Task { await rejoin(tv) }
+        }
+    }
+
+    /// Asks an Antenna TV once for the torrent server it uses, when this device has none yet.
+    @ObservationIgnored private var askedForServer = Set<String>()
+    private func learnTorrentServer(from found: [Device]) {
+        guard TorrentServer.shared.address.isEmpty else { return }
+        for tv in found where !tv.isLG && !askedForServer.contains(tv.name) {
+            askedForServer.insert(tv.name)
+            Task {
+                guard let base = try? await resolve(tv, remember: false),
+                      let (data, _) = try? await session.data(from: base.appending(path: "status")),
+                      let s = try? JSONDecoder().decode(Status.self, from: data) else { return }
+                TorrentServer.shared.learn(s.torrentServer)
+            }
         }
     }
 
@@ -447,6 +465,7 @@ final class CastManager {
         }
         failedPolls = 0
         if s != status { status = s }
+        TorrentServer.shared.learn(s.torrentServer)
     }
 
     /// Turns the Bonjour service into an IPv4 address and port the HTTP requests can use.

@@ -121,6 +121,7 @@ final class AppModel {
         guard phase == .launching else { return }
         TimeshiftBuffer.removeLeftovers()
         setUpLGLink()
+        TorrentServer.shared.start()
         clockTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(20))

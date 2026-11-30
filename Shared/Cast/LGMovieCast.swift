@@ -112,7 +112,13 @@ extension AppModel {
                                            "subtitle": s.subtitle as Any, "poster": meta.poster?.absoluteString as Any, "hasNext": s.next != nil]
                 // Where the TV reads the video from
                 let url: URL
-                if let hash = stream.infoHash {
+                if let hash = stream.infoHash, TorrentServer.shared.usable,
+                   let fromServer = try? await TorrentServer.shared.open(infoHash: hash, fileIdx: stream.fileIdx, sources: stream.sources,
+                                                                        season: s.episode?.season, episode: s.episode?.episode, step: { _ in }) {
+                    // The NAS has it: the TV plays straight from the NAS, nothing goes through this device
+                    guard self.lgMovie === s else { return }
+                    url = fromServer.url
+                } else if let hash = stream.infoHash {
                     self.cast.lgMovieStarting(info, on: tv, step: "Starting the torrent on this device")
                     self.keepAwakeForLGMovie(s, true)
                     let opened: TorrentStreamer.Opened

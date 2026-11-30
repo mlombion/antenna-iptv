@@ -84,6 +84,14 @@ struct PhoneSettingsView: View {
                     Toggle("Hide adult categories", isOn: $settings.hideAdult)
                 }
 
+                Section {
+                    TorrentServerField()
+                } header: {
+                    Text("Torrent server (NAS)")
+                } footer: {
+                    Text("Stremio's streaming server at home, e.g. http://192.168.2.99:11470. When it answers, torrents download there (and the LG TV plays them straight from it); away from home they play on this iPhone. Green: reachable now.")
+                }
+
                 Section("Watching") {
                     tip("hand.tap", "Tap the video to show controls")
                     tip("hand.draw", "Swipe up or down to change channel")

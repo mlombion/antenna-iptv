@@ -88,6 +88,12 @@ struct SettingsView: View {
                     }
                 }
 
+                group("Movies & Series") {
+                    row("Torrent server (NAS)", "Stremio's streaming server at home, e.g. on a NAS behind a VPN. When it answers, torrents download there; away from home they play on this Mac. Green: reachable now.", last: true) {
+                        TorrentServerField()
+                    }
+                }
+
                 group("Interface") {
                     row("When the app opens", nil) {
                         Picker("", selection: $settings.startSection) {

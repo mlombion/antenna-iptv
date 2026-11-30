@@ -126,10 +126,21 @@ extension AppModel {
                 }
                 defer { statsTask.cancel() }
                 do {
-                    let opened = try await TorrentStreamer.shared.open(infoHash: hash, fileIdx: stream.fileIdx, sources: stream.sources,
+                    // The NAS downloads it when it answers (decided ahead of time, so no waiting here); else, or if it
+                    // can't start this one, the built-in engine does, straight away
+                    var fromServer: TorrentStreamer.Opened?
+                    if TorrentServer.shared.usable {
+                        fromServer = try? await TorrentServer.shared.open(infoHash: hash, fileIdx: stream.fileIdx, sources: stream.sources,
+                                                                          season: video?.season, episode: video?.episode) { text in
+                            if p.step != nil { p.step = text }
+                        }
+                        guard self.movie === p else { return }
+                    }
+                    let opened: TorrentStreamer.Opened
+                    if let fromServer { opened = fromServer } else { opened = try await TorrentStreamer.shared.open(infoHash: hash, fileIdx: stream.fileIdx, sources: stream.sources,
                                                                        season: video?.season, episode: video?.episode) { text in
                         Task { @MainActor in if p.step != nil { p.step = text } }
-                    }
+                    } }
                     guard self.movie === p else { return }
                     p.fileName = p.fileName ?? opened.fileName
                     p.fileSize = p.fileSize ?? opened.size
