@@ -172,6 +172,11 @@ class CastService : Service() {
         val (code, json) = when {
             requestLine.startsWith("GET") && path.startsWith("/status") -> 200 to status()
             requestLine.startsWith("POST") && path.startsWith("/play") && body != null -> play(body)
+            // The home torrent server (a NAS running Stremio's streaming server): {"torrentServer": "http://<nas>:11470"} or ""
+            requestLine.startsWith("POST") && path.startsWith("/settings") && body != null && body.has("torrentServer") -> {
+                com.malick.antenna.tv.data.Storage(this).torrentServer = body.optString("torrentServer").ifBlank { null }
+                200 to JSONObject().put("ok", true).put("torrentServer", com.malick.antenna.tv.data.Storage(this).torrentServer ?: "")
+            }
             requestLine.startsWith("POST") && path.startsWith("/command") && body != null -> {
                 onMain { CastBridge.handler?.command(body.optString("action"), body) }
                 200 to JSONObject().put("ok", true)
@@ -188,6 +193,7 @@ class CastService : Service() {
     private fun status(): JSONObject =
         onMain { CastBridge.handler?.status() } ?: JSONObject().put("name", deviceName()).put("signedIn", false).put("state", "closed")
             .put("pointer", com.malick.antenna.tv.pointer.PointerService.running)
+            .put("torrentServer", com.malick.antenna.tv.data.Storage(this).torrentServer ?: "")
 
     private fun play(body: JSONObject): Pair<Int, JSONObject> {
         body.optJSONObject("stremio")?.let { return playStremio(it) }

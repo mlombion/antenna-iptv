@@ -20,6 +20,10 @@ import org.libtorrent4j.TcpEndpoint
 import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.libtorrent
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -32,6 +36,8 @@ import java.net.SocketException
 import kotlin.concurrent.thread
 
 class TorrentException(message: String) : Exception(message)
+/** The home torrent server didn't answer at all (off, or not on this network): the TV's own engine takes over. */
+class TorrentServerUnreachable(message: String) : Exception(message)
 
 /**
  * Streams torrent sources on the box itself, like Stremio's streaming server: downloads the chosen file
@@ -170,6 +176,62 @@ object TorrentEngine {
         val port = ensureServer()
         val name = files.fileName(index)
         Opened("http://127.0.0.1:$port/$hash/$index/${uriComponent(name)}", name, size)
+    }
+
+    /**
+     * Has the home torrent server (Stremio's streaming server, e.g. on a NAS behind a VPN) open the torrent and
+     * returns its stream address. Public trackers always go along: behind a VPN, DHT alone finds nobody. A torrent
+     * the server already holds keeps the peer sources it started with, so a stuck one is removed and tried again.
+     */
+    suspend fun openViaServer(
+        server: String, infoHash: String, fileIdx: Int?, sources: List<String>, season: Int?, episode: Int?,
+        onStep: (String) -> Unit,
+    ): Opened = withContext(Dispatchers.IO) {
+        val base = server.trimEnd('/')
+        val hash = infoHash.lowercase()
+        val peerSources = JSONArray()
+        (sources + extraTrackers.map { "tracker:$it" } + "dht:$hash").distinct().forEach { peerSources.put(it) }
+        val body = JSONObject().put("torrent", JSONObject().put("infoHash", hash))
+            .put("peerSearch", JSONObject().put("sources", peerSources).put("min", 40).put("max", 150)).toString()
+        onStep("Starting the torrent on your NAS")
+        var files: JSONArray? = null
+        for (attempt in 0..1) {
+            files = try {
+                val c = URL("$base/$hash/create").openConnection() as HttpURLConnection
+                c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 4000; c.readTimeout = 30_000
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(body.toByteArray()) }
+                val text = c.inputStream.bufferedReader().use { it.readText() }
+                JSONObject(text).optJSONArray("files")?.takeIf { it.length() > 0 }
+            } catch (e: java.net.SocketTimeoutException) {
+                if (e.message?.contains("connect", ignoreCase = true) == true) throw TorrentServerUnreachable("Your NAS didn't answer.")
+                null
+            } catch (e: java.io.IOException) {
+                throw TorrentServerUnreachable("Your NAS didn't answer.")
+            }
+            if (files != null) break
+            if (attempt == 0) {
+                onStep("Trying the NAS again")
+                runCatching { (URL("$base/$hash/remove").openConnection() as HttpURLConnection).apply { connectTimeout = 4000; readTimeout = 8000 }.inputStream.close() }
+            }
+        }
+        val list = files ?: throw TorrentException("No one is sharing this file right now. Try another source.")
+        val names = (0 until list.length()).map { list.getJSONObject(it).let { f -> f.optString("name", f.optString("path")) to f.optLong("length") } }
+        val index = pickFileByName(names, fileIdx, season, episode)
+            ?: throw TorrentException("This torrent doesn't contain a video. Try another source.")
+        val (name, size) = names[index]
+        Opened("$base/$hash/$index", name, size)
+    }
+
+    private fun pickFileByName(files: List<Pair<String, Long>>, fileIdx: Int?, season: Int?, episode: Int?): Int? {
+        if (fileIdx != null && fileIdx in files.indices) return fileIdx
+        val videos = files.indices.filter { files[it].first.substringAfterLast('.', "").lowercase() in videoExtensions }
+        if (videos.isEmpty()) return null
+        if (season != null && episode != null) {
+            val patterns = listOf(Regex("(?i)s0*${season}[ ._-]*e0*${episode}(?!\\d)"), Regex("(?i)(?<!\\d)0*${season}x0*${episode}(?!\\d)"))
+            videos.filter { i -> patterns.any { it.containsMatchIn(files[i].first) } }.maxByOrNull { files[it].second }?.let { return it }
+        }
+        return videos.maxByOrNull { files[it].second }
     }
 
     fun stats(): Stats? {

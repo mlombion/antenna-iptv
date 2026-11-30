@@ -46,6 +46,8 @@ class MainActivity : ComponentActivity() {
                 vm.phone.tv.addManual("Antenna · Test TV", it.substringBefore(':'), it.substringAfter(':').toIntOrNull() ?: 8781)
             }
         }
+        // Set by adb or the setup: adb shell am start -n com.malick.antenna.tv/.MainActivity -e torrentServer http://<nas>:11470
+        intent?.getStringExtra("torrentServer")?.let { com.malick.antenna.tv.data.Storage(this).torrentServer = it }
         if (!isTv) { startPhone(); return }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE

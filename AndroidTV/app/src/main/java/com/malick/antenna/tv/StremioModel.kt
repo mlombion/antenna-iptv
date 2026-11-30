@@ -401,7 +401,17 @@ class StremioModel(
             }
             val url = if (stream.infoHash != null) {
                 try {
-                    val opened = TorrentEngine.open(stream.infoHash, stream.fileIdx, stream.sources, video?.season, video?.episode) { p.step = it }
+                    // A torrent server at home (the NAS, behind its VPN) does the downloading when there is one;
+                    // the TV's own engine only when it doesn't answer
+                    val server = storage.torrentServer
+                    val opened = if (server != null) {
+                        try {
+                            TorrentEngine.openViaServer(server, stream.infoHash, stream.fileIdx, stream.sources, video?.season, video?.episode) { p.step = it }
+                        } catch (e: com.malick.antenna.tv.torrent.TorrentServerUnreachable) {
+                            toast("Your NAS didn't answer. Playing the torrent on this TV instead.")
+                            TorrentEngine.open(stream.infoHash, stream.fileIdx, stream.sources, video?.season, video?.episode) { p.step = it }
+                        }
+                    } else TorrentEngine.open(stream.infoHash, stream.fileIdx, stream.sources, video?.season, video?.episode) { p.step = it }
                     p.fileName = p.fileName ?: opened.fileName
                     p.fileSize = p.fileSize ?: opened.size
                     p.step = "Downloading the start of the video"
