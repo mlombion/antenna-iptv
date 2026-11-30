@@ -531,20 +531,27 @@ private struct MacSourcesList: View {
     let heading: String
     @State private var groups: [StremioStore.SourceGroup] = []
     @State private var filters = SourceFilters.shared
+    @State private var nas: [String: Double] = [:]
+    @State private var last: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let pending = groups.filter { if case .loading = $0.state { true } else { false } }.count
             let all = filters.all(groups)
-            let shown = filters.visible(all)
+            let (ready, shown) = SourceMarks.split(filters.visible(all), progress: nas, last: last)
             HStack(alignment: .firstTextBaseline) {
                 Text(heading).font(.system(size: 17, weight: .bold)).lineLimit(1)
                 Spacer()
                 if pending > 0 { Text("\(pending) add-on\(pending == 1 ? "" : "s") looking…").font(.system(size: 11.5)).foregroundStyle(Theme.faint) }
-                else if shown.count < all.count { Text("\(shown.count) of \(all.count) shown").font(.system(size: 11.5)).foregroundStyle(Theme.faint) }
+                else if shown.count + ready.count < all.count { Text("\(shown.count + ready.count) of \(all.count) shown").font(.system(size: 11.5)).foregroundStyle(Theme.faint) }
             }
             if !all.isEmpty { SourceFilterBar(all: all) }
-            if !all.isEmpty, shown.isEmpty { Text("None of the sources match these filters.").foregroundStyle(Theme.muted) }
+            if !all.isEmpty, shown.isEmpty, ready.isEmpty { Text("None of the sources match these filters.").foregroundStyle(Theme.muted) }
+            // Downloaded on the NAS or played last time: first, under their own heading
+            if !ready.isEmpty {
+                Text("READY TO PLAY").font(.system(size: 11, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.accent).padding(.top, 6)
+                ForEach(ready) { e in row(e.stream, info: e.info, addon: e.addon) }
+            }
             // "Best match" keeps each add-on's order under its name; the other sorts mix them into one list.
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, e in
                 if filters.sort == .best, i == 0 || shown[i - 1].addon != e.addon { SectionLabel(e.addon).padding(.top, 6) }
@@ -557,8 +564,11 @@ private struct MacSourcesList: View {
             }
         }
         .task(id: videoID) {
+            last = SourceMarks.lastPlayed(videoID)
+            nas = [:]
             for await g in model.stremio.sources(type: meta.type, videoID: videoID) {
                 groups = g
+                await checkNAS()
                 #if DEBUG
                 if UserDefaults.standard.bool(forKey: "AntennaDevPlayFirst"), model.movie == nil,
                    let st = g.compactMap({ if case .loaded(let s) = $0.state { s.first { $0.playable } } else { nil } }).first {
@@ -572,27 +582,37 @@ private struct MacSourcesList: View {
         }
     }
 
+    /// Asks the NAS which of the torrents found so far it has downloaded (only the new ones).
+    private func checkNAS() async {
+        let fresh = filters.all(groups).map(\.stream).filter { $0.infoHash != nil && nas[SourceMarks.key($0)] == nil }
+        guard !fresh.isEmpty else { return }
+        let found = await TorrentServer.shared.progress(of: fresh, season: video?.season, episode: video?.episode)
+        if !found.isEmpty { nas.merge(found) { $1 } }
+    }
+
     private func row(_ st: StremioStream, info: SourceInfo, addon: String?) -> some View {
-        HStack(alignment: .top, spacing: 14) {
+        let key = SourceMarks.key(st), progress = nas[key]
+        return HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text((st.name ?? st.addonName).trimmingCharacters(in: .whitespacesAndNewlines)).font(.system(size: 12.5, weight: .bold)).lineLimit(3)
                 Text([st.kind, addon].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 10.5)).foregroundStyle(st.playable ? Theme.faint : Theme.live)
             }
             .frame(width: 120, alignment: .leading)
             VStack(alignment: .leading, spacing: 5) {
+                SourceMarkBadges(progress: progress, last: last == key)
                 SourceBadges(info: info)
                 Text(st.description ?? "").font(.system(size: 12)).foregroundStyle(Color(hex: 0xC3CAD6)).lineLimit(4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if st.playable {
-                Button { model.playMovie(meta: detail?.meta ?? meta, detail: detail, video: video, videoID: videoID, stream: st) } label: {
+                Button { model.playMovie(meta: detail?.meta ?? meta, detail: detail, video: video, videoID: videoID, stream: st); last = key } label: {
                     Label("Play", systemImage: "play.fill")
                 }
                 .buttonStyle(PillButtonStyle(prominent: true))
                 if !model.cast.devices.isEmpty {
                     Menu {
                         ForEach(model.cast.devices) { tv in
-                            Button(tv.displayName) { model.castStremio(meta: meta, videoID: videoID, episodeTitle: video?.title, stream: st, to: tv) }
+                            Button(tv.displayName) { model.castStremio(meta: meta, videoID: videoID, episodeTitle: video?.title, stream: st, to: tv); last = key }
                         }
                     } label: { Image(systemName: "tv") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -602,6 +622,7 @@ private struct MacSourcesList: View {
         }
         .padding(12)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay { if progress ?? 0 >= 0.98 { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent.opacity(0.7), lineWidth: 1.5) } }
         .opacity(st.playable ? 1 : 0.5)
     }
 }

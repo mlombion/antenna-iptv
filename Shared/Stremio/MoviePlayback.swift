@@ -99,6 +99,7 @@ extension AppModel {
             showToast(stream.ytID != nil ? "YouTube sources can't play here yet. Pick another one." : "This source only opens on its own website. Pick another one.")
             return
         }
+        SourceMarks.remember(videoID, stream)
         if playing != nil { stopPlaying() }
         finishMovie()
         let p = MoviePlayback(meta: meta, detail: detail, video: video, videoID: videoID, stream: stream)

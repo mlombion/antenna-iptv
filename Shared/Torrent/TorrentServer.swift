@@ -131,6 +131,34 @@ final class TorrentServer {
         return TorrentStreamer.Opened(url: stream, fileName: list[index].0, size: list[index].1)
     }
 
+    /// How far the server has downloaded each of these torrents (0…1, keyed by `SourceMarks.key`), for the ones it
+    /// still holds. Empty when the server isn't reachable. Asking never starts a download.
+    func progress(of streams: [StremioStream], season: Int?, episode: Int?) async -> [String: Double] {
+        guard usable, let url = URL(string: address + "/stats.json") else { return [:] }
+        let base = address
+        guard let (data, _) = try? await Self.session.data(for: URLRequest(url: url, timeoutInterval: 4)),
+              let all = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
+        var held: [String: [[String: Any]]] = [:]
+        for (h, v) in all { if let f = (v as? [String: Any])?["files"] as? [[String: Any]] { held[h.lowercased()] = f } }
+        var out: [String: Double] = [:]
+        await withTaskGroup(of: (String, Double?).self) { group in
+            for st in streams {
+                guard let hash = st.infoHash?.lowercased(), let files = held[hash] else { continue }
+                let list = files.map { (($0["name"] as? String) ?? ($0["path"] as? String) ?? "", ($0["length"] as? NSNumber)?.int64Value ?? 0) }
+                guard let idx = Self.pick(list, fileIdx: st.fileIdx, season: season, episode: episode),
+                      let u = URL(string: "\(base)/\(hash)/\(idx)/stats.json") else { continue }
+                let key = SourceMarks.key(st)
+                group.addTask {
+                    guard let (d, _) = try? await Self.session.data(for: URLRequest(url: u, timeoutInterval: 4)),
+                          let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return (key, nil) }
+                    return (key, (o["streamProgress"] as? NSNumber)?.doubleValue)
+                }
+            }
+            for await (k, v) in group { if let v { out[k] = min(1, max(0, v)) } }
+        }
+        return out
+    }
+
     /// The add-on's file, else the episode by its SxxEyy / NxNN name, else the biggest video.
     private static func pick(_ files: [(String, Int64)], fileIdx: Int?, season: Int?, episode: Int?) -> Int? {
         if let fileIdx, files.indices.contains(fileIdx) { return fileIdx }

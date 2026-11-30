@@ -210,6 +210,9 @@ html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--
 .src-s { font-size: 23px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
 .src-tag { flex: none; font-size: 21px; font-weight: 700; padding: 6px 14px; border-radius: 10px; background: var(--surface3); color: var(--muted); }
 .src-tag.tv { background: rgba(242, 181, 68, 0.18); color: var(--accent); }
+.src-tag.done { background: rgba(48, 196, 120, 0.2); color: #4fd896; }
+.src-tag.part { background: rgba(255, 255, 255, 0.1); color: var(--fg); }
+.src-tag.last { background: rgba(120, 160, 255, 0.18); color: #9db8ff; }
 .src-row.sel { border-color: var(--accent); background: rgba(27, 34, 48, 0.92); }
 
 #vplayer { background: #000; }

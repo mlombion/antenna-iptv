@@ -563,30 +563,35 @@ private struct SourcesList: View {
     @State private var groups: [StremioStore.SourceGroup] = []
     @State private var chooseFor: StremioStream?
     @State private var filters = SourceFilters.shared
+    @State private var nas: [String: Double] = [:]
+    @State private var last: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let pending = groups.filter { if case .loading = $0.state { true } else { false } }.count
             let all = filters.all(groups)
-            let shown = filters.visible(all)
+            let (ready, shown) = SourceMarks.split(filters.visible(all), progress: nas, last: last)
             HStack(alignment: .firstTextBaseline) {
                 Text("Sources").font(.system(size: 18, weight: .bold))
                 Spacer()
-                Text(pending > 0 ? "\(pending) add-on\(pending == 1 ? "" : "s") looking…" : shown.count < all.count ? "\(shown.count) of \(all.count) shown" : "")
+                Text(pending > 0 ? "\(pending) add-on\(pending == 1 ? "" : "s") looking…" : shown.count + ready.count < all.count ? "\(shown.count + ready.count) of \(all.count) shown" : "")
                     .font(.system(size: 12)).foregroundStyle(Theme.faint)
             }
             Text(model.cast.devices.isEmpty ? "Tap a source to play it." : "Tap a source to play it here or on your TV.")
                 .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
             if !all.isEmpty { SourceFilterBar(all: all) }
-            if !all.isEmpty, shown.isEmpty { Text("None of the sources match these filters.").foregroundStyle(Theme.muted) }
+            if !all.isEmpty, shown.isEmpty, ready.isEmpty { Text("None of the sources match these filters.").foregroundStyle(Theme.muted) }
+            // Downloaded on the NAS or played last time: first, under their own heading
+            if !ready.isEmpty {
+                Text("READY TO PLAY").font(.system(size: 11, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.accent).padding(.top, 6)
+                ForEach(ready) { e in sourceButton(e, addon: e.addon) }
+            }
             // "Best match" keeps each add-on's order under its name; the other sorts mix them into one list.
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, e in
                 if filters.sort == .best, i == 0 || shown[i - 1].addon != e.addon {
                     Text(e.addon.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.faint).padding(.top, 6)
                 }
-                Button { send(e.stream) } label: { SourceRow(stream: e.stream, info: e.info, addon: filters.sort == .best ? nil : e.addon) }
-                    .buttonStyle(.plain)
-                    .disabled(!e.stream.playable)
+                sourceButton(e, addon: filters.sort == .best ? nil : e.addon)
             }
             if pending > 0 { ProgressView().frame(maxWidth: .infinity).padding(8) }
             if pending == 0, !groups.contains(where: { if case .loaded = $0.state { true } else { false } }) {
@@ -595,7 +600,12 @@ private struct SourcesList: View {
             }
         }
         .task(id: videoID) {
-            for await g in model.stremio.sources(type: meta.type, videoID: videoID) { groups = g }
+            last = SourceMarks.lastPlayed(videoID)
+            nas = [:]
+            for await g in model.stremio.sources(type: meta.type, videoID: videoID) {
+                groups = g
+                await checkNAS()
+            }
         }
         .confirmationDialog("Play on", isPresented: Binding(get: { chooseFor != nil }, set: { if !$0 { chooseFor = nil } }),
                             titleVisibility: .visible, presenting: chooseFor) { st in
@@ -604,6 +614,22 @@ private struct SourcesList: View {
                 Button(tv.displayName) { model.castStremio(meta: meta, videoID: videoID, episodeTitle: episodeTitle, stream: st, to: tv) }
             }
         }
+    }
+
+    private func sourceButton(_ e: SourceFilters.Entry, addon: String?) -> some View {
+        Button { send(e.stream); last = SourceMarks.key(e.stream) } label: {
+            SourceRow(stream: e.stream, info: e.info, addon: addon, progress: nas[SourceMarks.key(e.stream)], last: last == SourceMarks.key(e.stream))
+        }
+        .buttonStyle(.plain)
+        .disabled(!e.stream.playable)
+    }
+
+    /// Asks the NAS which of the torrents found so far it has downloaded (only the new ones).
+    private func checkNAS() async {
+        let fresh = filters.all(groups).map(\.stream).filter { $0.infoHash != nil && nas[SourceMarks.key($0)] == nil }
+        guard !fresh.isEmpty else { return }
+        let found = await TorrentServer.shared.progress(of: fresh, season: video?.season, episode: video?.episode)
+        if !found.isEmpty { nas.merge(found) { $1 } }
     }
 
     /// With a TV around, ask where; otherwise play here.
@@ -620,6 +646,8 @@ private struct SourceRow: View {
     let stream: StremioStream
     let info: SourceInfo
     var addon: String? = nil
+    var progress: Double? = nil
+    var last = false
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
@@ -629,6 +657,7 @@ private struct SourceRow: View {
             }
             .frame(width: 96, alignment: .leading)
             VStack(alignment: .leading, spacing: 5) {
+                SourceMarkBadges(progress: progress, last: last)
                 SourceBadges(info: info)
                 Text(stream.description ?? "").font(.system(size: 12)).foregroundStyle(Color(hex: 0xC3CAD6)).lineLimit(5)
             }
@@ -637,6 +666,7 @@ private struct SourceRow: View {
         }
         .padding(12)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay { if progress ?? 0 >= 0.98 { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent.opacity(0.7), lineWidth: 1.5) } }
         .opacity(stream.playable ? 1 : 0.5)
         .contentShape(Rectangle())
     }

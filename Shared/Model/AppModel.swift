@@ -785,6 +785,7 @@ final class AppModel {
     /// Sends a movie or episode from Movies & Series to the TV, which plays the source itself.
     func castStremio(meta: StremioMeta, videoID: String, episodeTitle: String?, stream: StremioStream, to tv: CastManager.Device) {
         castError = nil
+        SourceMarks.remember(videoID, stream)
         if playing != nil { stopPlaying() }
         castingChannel = nil
         if tv.isLG {

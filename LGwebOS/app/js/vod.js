@@ -675,6 +675,8 @@
       body.appendChild(el('div', 'src-t', (s.addon + '  ·  ' + String(s.name || '').replace(/\n/g, ' ')).trim()));
       body.appendChild(el('div', 'src-s', String(s.title || '').replace(/\n/g, '  ·  ')));
       r.appendChild(body);
+      if (x.last) r.appendChild(el('div', 'src-tag last', 'Last played'));
+      if (x.nas != null) r.appendChild(el('div', 'src-tag ' + (x.nas >= 0.98 ? 'done' : 'part'), x.nas >= 0.98 ? '✓ Downloaded' : 'NAS ' + Math.round(x.nas * 100) + '%'));
       r.appendChild(el('div', 'src-tag ' + (x.kind === 'nas' ? 'tv' : x.kind),
         x.kind === 'tv' ? 'Plays on the TV' : x.kind === 'nas' ? 'Plays on the TV · NAS' : x.kind === 'phone' ? 'Through your phone' : 'Opens elsewhere'));
       return r;
@@ -700,19 +702,67 @@
       paintButtons();
       ST.sources(it.type, vid, function (addon, list) {
         if (req !== T.srcReq || !list) return;
-        list.forEach(function (s) { var k = srcKind(s); counts[k]++; T.srcList.push({ s: s, kind: k }); });
-        var order = { tv: 0, nas: 0, phone: 1, none: 2 };
-        T.srcList.sort(function (a, b) { return order[a.kind] - order[b.kind]; });
+        var lastKey = store.get('lastSrc.' + vid, '');
+        list.forEach(function (s) { var k = srcKind(s); counts[k]++; T.srcList.push({ s: s, kind: k, last: !!lastKey && srcKey(s) === lastKey }); });
+        sortSources();
         T.src.setItems(T.srcList, T.src.sel);
         T.src.setActive(T.zone === 'src');
         $('tSrcHead').textContent = T.srcList.length + ' sources for ' + what + ' so far…';
       }).then(function (n) {
         if (req !== T.srcReq) return;
+        markDownloaded(req);
         $('tSrcHead').textContent = !n ? 'None of your add-ons has sources for ' + what + '.'
           : !T.srcList.length ? 'No sources found for ' + what + '.'
           : T.srcList.length + ' sources for ' + what + ':  ' + (counts.tv + counts.nas) + ' play on the TV' + (counts.phone ? ',  ' + counts.phone + ' through your phone' : '');
       });
     }
+    // Already downloaded: the sources the NAS still holds, and the one played last for this title, come first
+    function srcKey(s) { return s.infoHash ? 'h:' + String(s.infoHash).toLowerCase() + ':' + (s.fileIdx != null ? s.fileIdx : '') : 'u:' + (s.url || ''); }
+    function sortSources() {
+      var order = { tv: 0, nas: 0, phone: 1, none: 2 };
+      function rank(x) { return (x.last ? 0 : 10) + (x.nas >= 0.98 ? 0 : x.nas != null ? 3 : 6) + order[x.kind] * 100; }
+      T.srcList.sort(function (a, b) { return rank(a) - rank(b); });
+      if (T.src) { T.src.setItems(T.srcList, T.src.sel); T.src.setActive(T.zone === 'src'); }
+    }
+    function markDownloaded(req) {
+      var base = nas();
+      if (!base || nasState.ok === false) return;
+      var x = new XMLHttpRequest();
+      x.open('GET', base + '/stats.json', true);
+      x.timeout = 4000;
+      x.onload = function () {
+        if (req !== T.srcReq) return;
+        var all = null;
+        try { all = JSON.parse(x.responseText); } catch (e) {}
+        if (!all) return;
+        var held = {};
+        Object.keys(all).forEach(function (h) { if (all[h] && all[h].files) held[h.toLowerCase()] = all[h].files; });
+        var pending = 0;
+        T.srcList.forEach(function (item) {
+          var s = item.s;
+          if (!s.infoHash) return;
+          var files = held[String(s.infoHash).toLowerCase()];
+          if (!files) return;
+          var idx = pickFile(files, s, T.srcFor && T.srcFor.ep);
+          if (idx < 0) return;
+          pending++;
+          var y = new XMLHttpRequest();
+          y.open('GET', base + '/' + String(s.infoHash).toLowerCase() + '/' + idx + '/stats.json', true);
+          y.timeout = 4000;
+          y.onload = function () {
+            var j = null;
+            try { j = JSON.parse(y.responseText); } catch (e) {}
+            if (j && j.streamProgress != null) item.nas = +j.streamProgress;
+            if (--pending === 0 && req === T.srcReq) sortSources();
+          };
+          y.onerror = y.ontimeout = function () { if (--pending === 0 && req === T.srcReq) sortSources(); };
+          y.send();
+        });
+      };
+      x.send();
+    }
+    function rememberSource(s) { if (T.srcFor) store.set('lastSrc.' + T.srcFor.vid, srcKey(s)); }
+
     function closeSources() {
       T.srcReq++;
       $('vtitle').classList.remove('sources');
@@ -722,6 +772,7 @@
     }
     function pickSource(x) {
       if (!x) return;
+      if (x.kind === 'tv' || x.kind === 'nas') rememberSource(x.s);
       if (x.kind === 'tv') playStremio(x.s);
       else if (x.kind === 'nas') playViaNas(x.s);
       else if (x.kind === 'phone') askPhone(x.s);
