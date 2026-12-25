@@ -128,7 +128,7 @@ class Storage(context: Context) {
         set(v) = prefs.edit().putString("stremioEmail", v).apply()
 
     /** Language of the last add-on subtitle you picked, offered first next time. */
-    /** Stremio's streaming server on the home network (a NAS), e.g. http://192.168.2.99:11470: torrents go through it. */
+    /** Stremio's streaming server on the home network (a NAS), e.g. http://192.168.1.50:11470: torrents go through it. */
     var torrentServer: String?
         get() = prefs.getString("torrentServer", null)?.takeIf { it.isNotBlank() }
         set(v) = prefs.edit().putString("torrentServer", v?.trimEnd('/')).apply()

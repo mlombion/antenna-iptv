@@ -35,3 +35,6 @@ TVHome/.gradle/
 TVHome/build/
 TVHome/app/build/
 TVHome/local.properties
+
+# macOS files on external drives
+._*

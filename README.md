@@ -1,7 +1,7 @@
 # Antenna IPTV
 
 A fast, modern player for your **IPTV subscription** (Xtream Codes), **playlist links** (M3U) and your **Stremio** library, on **Mac,
-iPhone, Android phones and Android TV** (Google TV boxes, projectors), with your phone as a remote.
+iPhone, Android phones, Android TV** (Google TV boxes, projectors) **and LG webOS TVs**, with your phone as a remote.
 
 Built to replace IPTV Smarters Pro: it opens fast, stays open, and looks like a streaming app.
 
@@ -26,11 +26,18 @@ Built to replace IPTV Smarters Pro: it opens fast, stays open, and looks like a 
 - On the Mac, click any row's title (or See all) to see the whole row as a full-screen grid
 - Progress is saved back to your Stremio account, so the official Stremio apps stay in sync
 - Torrent sources stream through a built-in engine on every device; direct links play as they are
+- **Home torrent server (optional):** point Antenna at Stremio's streaming server running at home (on a NAS, for
+  example behind a VPN) and torrents download there instead. When it can't be reached, like when you're away, torrents
+  play on the device itself with no wait. Set it in Settings → Torrent server
+- Sources already downloaded on that server are marked **✓ Downloaded** (or with how far along they are), and the
+  source you played last time is marked **Last played**. Both go to the top of the list, so coming back to a show you
+  can tap the one that's ready
 - Subtitles from your add-ons (OpenSubtitles and others), audio tracks, next episode
 - Low-storage mode: files bigger than your free space stream anyway, deleting what you've watched as you go
 
 **Play on TV**
-- From the iPhone, an Android phone or the Mac, send a channel, movie or episode to an Antenna TV on the same Wi-Fi
+- From the iPhone, an Android phone or the Mac, send a channel, movie or episode to an Antenna TV on the same Wi-Fi,
+  including an LG TV running Antenna for webOS
 - The phone becomes the remote: pause, seek, ±10/30 s, subtitles, audio, next episode, volume
 - When the app comes back (or starts again), the phone picks up the TV you last used and shows what's playing
 
@@ -62,6 +69,16 @@ Android asks (*Install unknown apps*).
 
 To sign in, the TV shows a QR code: scan it with your phone and type your IPTV details (or a playlist link) there
 instead of with the remote. Or press "Add free channels (iptv-org)" to start with free channels right away.
+
+### LG TV (webOS)
+`Antenna-IPTV-LG-<version>.ipk` is installed with LG's developer tools, as LG doesn't allow apps from outside its store
+otherwise: install the **Developer Mode** app from the LG Content Store, sign in with an LG developer account and turn on
+Dev Mode, then from a computer with [webOS CLI](https://webostv.developer.lge.com/develop/tools/cli-installation)
+run `ares-setup-device` and `ares-install Antenna-IPTV-LG-<version>.ipk`. Dev Mode has to be renewed in the app
+from time to time.
+
+It plays your IPTV channels and Movies & Series (with a Stremio account), works with the Magic Remote's pointer, and
+a phone can send it channels and movies and control it.
 
 ### iPhone (iOS 17+)
 Apple doesn't allow installing iPhone apps from a website, so use one of these free tools with your own Apple ID:

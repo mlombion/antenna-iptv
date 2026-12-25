@@ -89,7 +89,7 @@ struct PhoneSettingsView: View {
                 } header: {
                     Text("Torrent server (NAS)")
                 } footer: {
-                    Text("Stremio's streaming server at home, e.g. http://192.168.2.99:11470. When it answers, torrents download there (and the LG TV plays them straight from it); away from home they play on this iPhone. Green: reachable now.")
+                    Text("Stremio's streaming server at home, e.g. http://192.168.1.50:11470. When it answers, torrents download there (and the LG TV plays them straight from it); away from home they play on this iPhone. Green: reachable now.")
                 }
 
                 Section("Watching") {

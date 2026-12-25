@@ -10,7 +10,7 @@ import Observation
 final class TorrentServer {
     static let shared = TorrentServer()
 
-    /// e.g. "http://192.168.2.99:11470". Empty: not used.
+    /// e.g. "http://192.168.1.50:11470". Empty: not used.
     var address: String {
         didSet {
             let clean = Self.clean(address)
